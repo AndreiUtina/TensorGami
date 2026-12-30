@@ -132,6 +132,76 @@ def test_parallel_or_different_layers_are_not_a_stack(chained, same_shape):
     assert DetectLayerRepeats().apply(_branches(chained, same_shape)).repeats == ()
 
 
+def fold(graph: Graph) -> Graph:
+    return FoldRepeats().apply(DetectLayerRepeats().apply(DetectRecurrence().apply(graph)))
+
+
+def counts(graph: Graph) -> dict[str, int]:
+    """What is drawn once for several: group → ×N."""
+    return {g.id: g.count for g in graph.groups if g.count > 1}
+
+
+def stack(*settings: dict, op: str = "Conv2d", category: C = C.CONV) -> Graph:
+    """input → blocks.0 → blocks.1 → … → output: one operation each, with these settings."""
+    b = GraphBuilder()
+    last = b.input((1, 8))
+    for k, params in enumerate(settings):
+        block = b.group(f"blocks.{k}", "Block")
+        node = b.node(op, category=category, group=block, params=params, outputs=[(1, 8)])
+        b.edge(last, node)
+        last = node
+    b.output(last)
+    return b.build()
+
+
+@pytest.mark.parametrize(
+    ("op", "category", "first", "second", "copies"),
+    [
+        ("Conv2d", C.CONV, {"kernel_size": (1, 1)}, {"kernel_size": (3, 3)}, False),
+        ("Conv2d", C.CONV, {"dilation": (1, 1)}, {"dilation": (2, 2)}, False),
+        ("getitem", C.RESHAPE, {"args": ((":", ":4"),)}, {"args": ((":", "4:"),)}, False),
+        ("norm", C.OTHER, {"p": 1}, {"p": 2}, False),  # L1, then L2: not a dropout rate
+        ("Dropout", C.REGULARIZATION, {"p": 0.1}, {"p": 0.3}, True),
+        ("mul", C.OTHER, {"args": (0.5,)}, {"args": (0.25,)}, True),  # a scale follows the depth
+        ("mul", C.OTHER, {"weights": ("blocks.0.g",)}, {"weights": ("blocks.1.g",)}, True),
+    ],
+)
+def test_copies_share_their_settings_except_decimals_and_names(op, category, first, second, copies):
+    assert counts(fold(stack(first, second, op=op, category=category))) == (
+        {"blocks.0": 2} if copies else {}
+    )
+
+
+def test_a_block_named_by_the_user_stays_apart():
+    g = stack({}, {}, {})
+    groups = [
+        dataclasses.replace(x, label="Adapter") if x.id == "blocks.1" else x for x in g.groups
+    ]
+    assert counts(fold(g)) == {"blocks.0": 3}
+    assert counts(fold(dataclasses.replace(g, groups=tuple(groups)))) == {}
+
+
+def test_a_minus_b_is_not_b_minus_a():
+    def differences(*orders: tuple[int, int]) -> Graph:
+        b = GraphBuilder()
+        last = b.input((1, 8))
+        for k, order in enumerate(orders):
+            block = b.group(f"blocks.{k}", "Block")
+            pair = [
+                b.node("Linear", category=C.LINEAR, group=block, outputs=[(1, 8)]) for _ in "ab"
+            ]
+            sub = b.node("sub", category=C.MERGE, group=block, outputs=[(1, 8)])
+            b.chain([last, *pair])
+            for i in order:
+                b.edge(pair[i], sub)
+            last = sub
+        b.output(last)
+        return b.build()
+
+    assert counts(fold(differences((0, 1), (0, 1)))) == {"blocks.0": 2}
+    assert counts(fold(differences((0, 1), (1, 0)))) == {}
+
+
 # --------------------------------------------------------------------------- cleanup
 
 
@@ -311,6 +381,66 @@ def test_leaf_cells_fold_too():
     assert any(e.target == cell.id and e.kind is EdgeKind.STATE for e in g.out_edges(cell.id))
 
 
+def nested(*layers: int) -> Graph:
+    """Stages one after another, of so many equal layers each, with a skip around every layer."""
+    b = GraphBuilder()
+    last = b.input((1, 8))
+    for i, n in enumerate(layers):
+        stage = b.group(f"stages.{i}", "Stage")
+        for k in range(n):
+            layer = b.group(f"{stage}.{k}", "Layer", parent=stage)
+            fc = b.node("Linear", category=C.LINEAR, group=layer, outputs=[(1, 8)])
+            add = b.node("add", category=C.MERGE, group=layer, outputs=[(1, 8)])
+            b.chain([last, fc, add])
+            b.edge(last, add)
+            last = add
+    b.output(last)
+    return b.build()
+
+
+def test_repeats_inside_repeats_fold_too():
+    g = fold(nested(2, 2, 2))
+    assert counts(g) == {"stages.0": 3, "stages.0.0": 2}
+    assert ops(g) == ["input", "Linear", "add", "output"]
+    assert [n.op for n in g.predecessors(g.outputs[0].id)] == ["add"]
+    # a stage of another length is no copy, but its own layers still fold
+    assert counts(fold(nested(2, 3, 3))) == {"stages.0.0": 2, "stages.1": 2, "stages.1.0": 3}
+
+
+def test_a_folded_box_says_only_what_holds_for_every_copy():
+    rates = [{"p": p, "inplace": False} for p in (0.1, 0.2, 0.3)]
+    (drop,) = by_op(fold(stack(*rates, op="Dropout", category=C.REGULARIZATION)), "Dropout")
+    assert dict(drop.params) == {"inplace": False}
+
+
+def test_a_table_of_each_copy_keeps_the_name_they_share():
+    b = GraphBuilder()
+    last = b.input((1, 8))
+    for k in range(2):
+        block = b.group(f"blocks.{k}", "Block")
+        weights = {"weights": (f"{block}.pos",)}
+        table = b.node("getitem", category=C.RESHAPE, group=block, params=weights, outputs=[(1, 8)])
+        add = b.node("add", category=C.MERGE, group=block, outputs=[(1, 8)])
+        b.edge(last, add)
+        b.edge(table, add)
+        last = add
+    b.output(last)
+    g = simplify(b.build(), Level.LAYERS)
+    assert counts(g) == {"blocks.0": 2}
+    (table,) = [n for n in g.nodes if n.category is C.TENSOR]
+    assert table.label == "pos" and "weights" not in table.params  # not "blocks.0.pos"
+
+
+def test_a_cell_keeps_its_name_when_its_last_step_does_less():
+    """What the last step computes and nobody reads is not in the trace."""
+    g = CollapseCells().apply(DetectRecurrence().apply(no_repeats(convlstm(steps=3))))
+    last = by_op(g, "ConvLSTMCell")[-1]
+    shorter = dataclasses.replace(last, params={**last.params, "collapsed": 11})
+    g = dataclasses.replace(g, nodes=tuple(shorter if n is last else n for n in g.nodes))
+    (cell,) = by_op(FoldRepeats([RepeatKind.TIME]).apply(g), "ConvLSTMCell")
+    assert "collapsed" in cell.params  # the mark of a module drawn as one box, by its name
+
+
 def test_copies_with_different_structure_are_not_folded():
     g = transformer(layers=2)
     extra = dataclasses.replace(g.nodes[-2], id="extra", group="layers.1")
@@ -318,7 +448,166 @@ def test_copies_with_different_structure_are_not_folded():
     assert FoldRepeats().apply(changed).group("layers.1")  # left alone
 
 
+# one frame ×N stands for its copies only if it can show what each is wired to
+
+
+def blocks(b: GraphBuilder, source: str, n: int, name: str = "blocks") -> str:
+    """n equal blocks (fc → norm) after ``source``, each feeding the next."""
+    for k in range(n):
+        block = b.group(f"{name}.{k}", "Block")
+        fc = b.node(
+            "Linear", node_id=f"{block}.fc", category=C.LINEAR, group=block, outputs=[(1, 8)]
+        )
+        norm = b.node(
+            "LayerNorm", node_id=f"{block}.norm", category=C.NORM, group=block, outputs=[(1, 8)]
+        )
+        b.chain([source, fc, norm])
+        source = norm
+    return source
+
+
+def sources(graph: Graph, node_id: str) -> list[str]:
+    return [n.id for n in graph.predecessors(node_id)]
+
+
+@pytest.mark.parametrize(
+    ("n", "heads", "expected"),
+    [
+        (4, [1], {"blocks.0": 2, "blocks.2": 2}),  # ×4 would say it reads the last block
+        (2, [0], {}),
+        (3, [0, 1, 2], {"blocks.0": 3}),  # a head for each copy: three wires leave the frame
+    ],
+)
+def test_a_frame_ends_at_the_copy_that_feeds_another_part(n, heads, expected):
+    b = GraphBuilder()
+    b.output(blocks(b, b.input((1, 8)), n))
+    for k in heads:
+        head = b.node("Linear", node_id=f"head{k}", category=C.LINEAR, outputs=[(1, 2)])
+        b.edge(f"blocks.{k}.norm", head)
+        b.output(head)
+    g = fold(b.build())
+    assert counts(g) == expected
+    assert all(sources(g, f"head{k}") == ["blocks.0.norm"] for k in heads)
+
+
+def test_copies_that_all_feed_one_box_stay_apart():
+    """Folded, a concatenation of three layers would show a single input."""
+    b = GraphBuilder()
+    blocks(b, b.input((1, 8)), 3)
+    cat = b.node("cat", category=C.MERGE, outputs=[(1, 24)])
+    for k in range(3):
+        b.edge(f"blocks.{k}.norm", cat)
+    b.output(cat)
+    g = fold(b.build())
+    assert counts(g) == {} and len(sources(g, cat)) == 3
+
+
+@pytest.mark.parametrize(("own", "expected"), [(False, {"blocks.0": 3}), (True, {})])
+def test_copies_read_the_same_from_outside(own, expected):
+    """A mask goes to every layer. A conditioning layer for each would look shared."""
+    b = GraphBuilder()
+    x = b.input((1, 8))
+    extra = [b.node("Linear", category=C.LINEAR, outputs=[(1, 8)]) for _ in range(3 if own else 1)]
+    for node in extra:
+        b.edge(x, node)
+    b.output(blocks(b, x, 3))
+    for k in range(3):
+        b.edge(extra[k if own else 0], f"blocks.{k}.norm")
+    assert counts(fold(b.build())) == expected
+
+
+@pytest.mark.parametrize(
+    ("extra", "expected"),
+    [
+        ([("mask", "blocks.0.norm")], {"blocks.1": 2}),  # ×3 would give every block the mask
+        # a second tensor handed from block to block: the first one receives none
+        ([(f"blocks.{k}.fc", f"blocks.{k + 1}.norm") for k in (0, 1)], {"blocks.1": 2}),
+        ([("blocks.0.norm", "blocks.2.norm")], {}),  # the last one also reads two blocks back
+    ],
+    ids=["first-only", "handed-on", "two-back"],
+)
+def test_every_copy_has_the_inputs_that_are_drawn(extra, expected):
+    b = GraphBuilder()
+    x, _ = b.input((1, 8)), b.input((1, 8), node_id="mask")
+    b.output(blocks(b, x, 3))
+    for source, target in extra:
+        b.edge(source, target)
+    assert counts(fold(b.build())) == expected
+
+
+@pytest.mark.parametrize(("slices", "count"), [((0, 1, 2), 3), ((0, 1, 1), 2)])
+def test_each_copy_may_read_a_slice_of_its_own(slices, count):
+    """The initial states of a stack of cells: one wire from the box that takes them apart."""
+    b = GraphBuilder()
+    x = b.input((1, 8))
+    states = b.node("unbind", category=C.RESHAPE, outputs=[(1, 8)] * 3)
+    b.edge(b.input((1, 3, 8)), states)
+    b.output(blocks(b, x, 3))
+    for k, own in enumerate(slices):
+        for op in ("fc", "norm"):  # read twice, as the gates of a cell do
+            b.edge(states, f"blocks.{k}.{op}", source_port=own)
+    assert counts(fold(b.build())) == {"blocks.0": count}
+
+
+def test_two_stacks_joined_copy_by_copy_fold_together():
+    """The long skips of a U-ViT: the last layer down feeds the first layer up, and so on."""
+    b = GraphBuilder()
+    down = blocks(b, b.input((1, 8)), 3, "down")
+    middle = b.node("Linear", node_id="middle", category=C.LINEAR, outputs=[(1, 8)])
+    b.edge(down, middle)
+    b.output(blocks(b, middle, 3, "up"))
+    for k in range(3):
+        b.edge(f"down.{2 - k}.norm", f"up.{k}.norm")
+    g = fold(b.build())
+    assert counts(g) == {"down.0": 3, "up.0": 3}
+    assert sources(g, "up.0.norm") == ["up.0.fc", "down.0.norm"]
+
+
+@pytest.mark.parametrize(
+    ("read", "expected"),
+    [((2,), {"step": 3, "step.cells.0": 3}), ((0, 2), {"step": 3, "step.cells.1": 2})],
+)
+def test_a_stack_in_a_time_step_is_cut_alike_in_every_step(read, expected):
+    """Three cells stacked in each of three steps. Where the last state of the first cell is
+    also an output, the last step cannot fold it, so no step does: the steps stay copies."""
+    b = GraphBuilder()
+    x = b.input((1, 3, 8))
+    states: dict[int, str] = {}
+    for t in range(3):
+        step = b.group(invocation_id("step", t), "Step", call_index=t)
+        below = x
+        for k in range(3):
+            cell = b.group(invocation_id(f"step.cells.{k}", t), "Cell", parent=step, call_index=t)
+            node = b.node("Linear", category=C.LINEAR, group=cell, call_index=t, outputs=[(1, 8)])
+            b.edge(below, node)
+            if k in states:
+                b.edge(states[k], node)
+            states[k] = below = node
+    for k in read:
+        b.output(states[k])
+    g = fold(b.build())
+    assert counts(g) == expected
+    assert sum(e.kind is EdgeKind.STATE for e in g.edges) == len(by_op(g, "Linear"))
+
+
 # --------------------------------------------------------------------------- levels
+
+
+@pytest.mark.parametrize("n", [1, 2, 6])
+def test_a_stage_counts_every_layer_it_holds(n):
+    """Six equal blocks of two layers are 12 layers, though level 2 draws one block ×6."""
+    b = GraphBuilder()
+    body = b.group("body", "Sequential")
+    last = b.input((1, 8))
+    for k in range(n):
+        block = b.group(f"body.{k}", "Block", parent=body)
+        fc = b.node("Linear", category=C.LINEAR, group=block, outputs=[(1, 8)])
+        norm = b.node("LayerNorm", category=C.NORM, group=block, outputs=[(1, 8)])
+        b.chain([last, fc, norm])
+        last = norm
+    b.output(last)
+    (stage,) = by_op(simplify(b.build(), Level.STAGES), "Sequential")
+    assert stage.params["collapsed"] == 2 * n
 
 
 @pytest.mark.parametrize("make", ALL.values(), ids=ALL.keys())

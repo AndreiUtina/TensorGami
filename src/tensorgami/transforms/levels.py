@@ -56,11 +56,14 @@ def pipeline_for(
         CollapseCells(),
         PruneEmptyGroups(),
     ]
-    kinds = [k for k, on in ((RepeatKind.LAYERS, fold_layers), (RepeatKind.TIME, fold_time)) if on]
-    fold = [FoldRepeats(kinds)] if kinds else []
+    layers = [RepeatKind.LAYERS] if fold_layers else []
+    time = [RepeatKind.TIME] if fold_time else []
     if level is Level.LAYERS:
-        return Pipeline(detect + tidy + fold)
-    return Pipeline(detect + tidy + fold + [CollapseGroups(depth=1), PruneEmptyGroups()])
+        return Pipeline(detect + tidy + ([FoldRepeats(layers + time)] if layers + time else []))
+    # a stage says how many layers it holds: count them before its equal layers fold into one
+    stages = [CollapseGroups(depth=1), *([FoldRepeats(layers)] if layers else [])]
+    once = [FoldRepeats(time)] if time else []
+    return Pipeline(detect + tidy + once + stages + [PruneEmptyGroups()])
 
 
 def simplify(

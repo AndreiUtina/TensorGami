@@ -6,11 +6,12 @@ import dataclasses
 
 import pytest
 from ir_fixtures import ALL, residual_cnn, unet
-from layout_checks import check_scene
+from layout_checks import check_scene, routes
 
 from tensorgami.ir import U_LEVEL, U_SIDE, USHAPE, GraphBuilder
 from tensorgami.layout import Direction, LayoutOptions, layout
 from tensorgami.scene import Side
+from tensorgami.style import load_theme
 from tensorgami.transforms import FoldIntoPrevious, simplify
 from tensorgami.transforms.ushape import FoldUShape
 from tensorgami.views import get_view
@@ -19,8 +20,8 @@ from tensorgami.vocabulary import OpCategory as C
 NO_WRAP = LayoutOptions(wrap_width=None, wrap_height=None)
 
 
-def folded(levels: int = 3):
-    return FoldUShape().apply(simplify(unet(levels), 2))
+def folded(levels: int = 3, **options):
+    return FoldUShape().apply(simplify(unet(levels, **options), 2))
 
 
 def place(graph):
@@ -126,6 +127,107 @@ def test_block_view_folds_unless_asked_not_to(theme):
     flat = dataclasses.replace(NO_WRAP, u_shape=False)
     shown, _ = view.draw(unet(3), theme, level=2, options=flat)
     assert not any(g.type_name == USHAPE for g in shown.groups)
+
+
+# --------------------------------------------------------------------------- blocks ×N in the U
+
+
+def test_a_block_folded_n_times_keeps_its_frame_and_count():
+    """The U shows its levels instead of the modules' frames, but a count needs its frame:
+    without it, half the layers of this U-Net would be missing from the figure."""
+    g = folded(3, blocks=2)
+    (u,) = [x for x in g.groups if x.type_name == USHAPE]
+    stacks = [x for x in g.groups if x.count > 1]
+    assert [(x.id, x.count, x.parent) for x in stacks] == [
+        (f"{side}{k}.blocks.0", 2, u.id)
+        for side, k in [("down", 0), ("down", 1), ("down", 2), ("up", 2), ("up", 1), ("up", 0)]
+    ]
+    where = place(g)
+    for x in stacks:  # whole, at one place of the U
+        assert len({where[n.id] for n in g.nodes_under(x.id)}) == 1
+    assert where[g.nodes_under("up1.blocks.0")[0].id] == (1, "dec")
+
+
+def test_skips_nested_inside_a_repeated_block_are_not_a_u():
+    """Three residuals inside each other (Mamba's mixer, say) are one block of a stack."""
+    b = GraphBuilder("m", root_type="M")
+    last = b.input((1, 8))
+    for k in range(2):
+        block = b.group(f"blocks.{k}", "Block")
+        chain = [
+            b.node("Linear", category=C.LINEAR, group=block, outputs=[(1, 8)]) for _ in range(5)
+        ]
+        b.chain([last, *chain])
+        last = chain[-1]
+        for source in reversed(chain[:3]):
+            add = b.node("add", category=C.MERGE, group=block, outputs=[(1, 8)])
+            b.edge(last, add)
+            b.edge(source, add)
+            last = add
+    b.output(last)
+    once = simplify(b.build(), 2, fold_layers=False)
+    assert FoldUShape().apply(once) != once  # nested deeply enough to look like one
+    g = simplify(b.build(), 2)
+    assert g.group("blocks.0").count == 2 and FoldUShape().apply(g) == g
+
+
+@pytest.mark.parametrize("style", ["default", "origami"])
+@pytest.mark.parametrize("direction", list(Direction))
+def test_counted_frames_stand_in_the_rows_of_the_u(style, direction):
+    theme, g = load_theme(style), folded(3, stem=True, blocks=2)
+    scene = layout(g, theme, LayoutOptions(direction=direction, wrap_width=None, wrap_height=None))
+    check_scene(scene, g, theme)
+    assert [f.badge for f in scene.groups] == ["×2"] * 6
+    along, across = ("x", "y") if direction is Direction.LEFT_RIGHT else ("y", "x")
+    size = {"x": "w", "y": "h"}
+    for edge, path in routes(scene, theme):  # wires use a frame's ends, never pass its title
+        for a, b in zip(path, path[1:], strict=False):
+            if abs(getattr(a, along) - getattr(b, along)) > 0.5:
+                continue
+            at, (low, high) = getattr(a, along), sorted((getattr(a, across), getattr(b, across)))
+            for f in scene.groups:
+                start, top = getattr(f.box, along), getattr(f.box, across)
+                end, bottom = (
+                    start + getattr(f.box, size[along]),
+                    top + getattr(f.box, size[across]),
+                )
+                if start < at < end:
+                    assert not low < top < high and not low < bottom < high, (edge.source, f.id)
+
+
+def test_the_wire_into_a_frame_runs_on_the_line_of_its_row(theme):
+    scene = layout(folded(3, blocks=2), theme, NO_WRAP)
+    boxes, frames = {n.id: n.box for n in scene.nodes}, {f.id: f.box for f in scene.groups}
+    g = folded(3, blocks=2)
+    entries = 0
+    for edge, path in routes(scene, theme):
+        gid = g.node(edge.target).group if isinstance(edge.target, str) else ""
+        if gid in frames and g.node(edge.source).group != gid:
+            first, turn = path[0], path[1]
+            assert first.y == turn.y == boxes[edge.source].cy and turn.x > frames[gid].x
+            entries += 1
+    assert entries == 2 * 6  # into the convolution and the merge of each block
+
+
+def test_a_deep_u_leaves_out_levels_with_their_frames(theme):
+    g = FoldUShape(max_levels=3).apply(simplify(unet(5, blocks=2), 2))
+    scene = layout(g, theme, NO_WRAP)
+    check_scene(scene, g, theme)
+    assert {f.id.split(".")[0] for f in scene.groups} == {
+        "down0",
+        "down1",
+        "down4",
+        "up0",
+        "up1",
+        "up4",
+    }
+    assert [n.text for n in scene.notes].count("⋮") == 2
+
+
+def test_counted_frames_hold_volumes_too(theme):
+    shown, scene = get_view("volume").draw(unet(3, blocks=2), theme, level=2, options=NO_WRAP)
+    check_scene(scene, shown, theme)
+    assert [f.badge for f in scene.groups] == ["×2"] * 6
 
 
 # --------------------------------------------------------------------------- merge notes

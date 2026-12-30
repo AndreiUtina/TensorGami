@@ -198,6 +198,9 @@ class Labeler:
         stride = _uniform(p.get("stride", 1))
         if stride not in (1, None):
             parts.append(f"s{_square(stride)}")
+        dilation = _uniform(p.get("dilation", 1))
+        if dilation not in (1, None):
+            parts.append(f"d{_square(dilation)}")
         if p.get("groups", 1) not in (1, None):
             parts.append(f"g{p['groups']}")
         return NodeText(label, self._join(parts + self._folded(n)))
@@ -252,8 +255,9 @@ class Labeler:
 
     def _arithmetic(self, n: Node) -> NodeText:
         symbol = MERGE_SYMBOLS.get(n.op.rstrip("_"), n.op)
-        constants = ", ".join(_num(a) for a in n.params["args"])
-        return NodeText(f"{symbol} {constants}", self._join(self._folded(n)))
+        constants = ", ".join(_num(a) for a in n.params["args"] if not isinstance(a, tuple))
+        label = f"{symbol} {constants}" if constants else pretty(n.op)
+        return NodeText(label, self._join(self._folded(n)))
 
     # ------------------------------------------------------------------ edges
 

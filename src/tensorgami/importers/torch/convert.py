@@ -55,7 +55,10 @@ def to_param(value: Any) -> ParamValue:
         return value
     if isinstance(value, (tuple, list, torch.Size)):
         return tuple(to_param(v) for v in value)
-    return str(value)
+    if isinstance(value, slice):  # as in code: x[:, 4:] → (":", "4:")
+        ends = (value.start, value.stop) + (() if value.step is None else (value.step,))
+        return ":".join("" if v is None else str(v) for v in ends)
+    return "..." if value is Ellipsis else str(value)
 
 
 class GraphConverter:

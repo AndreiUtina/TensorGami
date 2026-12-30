@@ -92,6 +92,15 @@ class _Block:
             [((f + df, c + dc), text) for (f, c), text in self.notes],
         )
 
+    def embed(self, inner: _Block) -> None:
+        """Take in a block that lies inside this one. Its border paths stay with the caller,
+        who completes them."""
+        self.nodes.update(inner.nodes)
+        self.frames.update(inner.frames)
+        self.routes += inner.routes
+        self.sides.update(inner.sides)
+        self.notes += inner.notes
+
 
 @dataclass
 class _Item:
@@ -207,7 +216,7 @@ class _Run:
             parent = g.group(holder).parent
             if not any(gid != ROOT and g.group(gid).parent == parent for gid in self.chain[s]):
                 continue  # two stacks side by side: the source too comes out of a module
-            path = self.chain[t][: self.chain[t].index(holder) + 1]
+            path = [*self.chain[t][: self.chain[t].index(holder) + 1], parent]
             if any(g.group(gid).type_name in BLOCK_LAYOUTS for gid in path):
                 continue  # a block layout of its own (U, grid, cell) places its entries
             inside = {n.id for n in g.nodes_under(holder)}
@@ -421,22 +430,7 @@ class _Run:
         special = BLOCK_LAYOUTS.get(self.g.group(group_id).type_name) if group_id != ROOT else None
         if special is not None:
             return special(self, group_id).solve()
-        items: dict[str, _Item] = {}
-        for child in self.g.children(group_id):
-            block = self.layout_group(child.id)
-            if self.framed(child):
-                fb, fa, cb, ca, min_w = self._frame_pads(child)
-            else:
-                fb = fa = cb = ca = min_w = 0.0
-            flow_size, cross_size = fb + block.flow + fa, cb + block.cross + ca
-            if self.lr:
-                flow_size = max(flow_size, min_w)
-            else:
-                cross_size = max(cross_size, min_w)
-            order = min((self.exec[n.id] for n in self.g.nodes_under(child.id)), default=1e9)
-            items[f"g:{child.id}"] = _Item(
-                f"g:{child.id}", order, flow_size, cross_size, block=block, inner=(fb, cb)
-            )
+        items = {f"g:{child.id}": self.child(child) for child in self.g.children(group_id)}
         for node in self.g.members(group_id):
             fs, cs = self.node_fc(node.id)
             before, after = self._loop_pads(node.id)
@@ -449,6 +443,21 @@ class _Run:
                 inner=(0.0, before),
             )
         return _Level(self, group_id, items).solve()
+
+    def child(self, group: Group) -> _Item:
+        """A group inside another: laid out on its own, with room for its frame."""
+        block = self.layout_group(group.id)
+        if self.framed(group):
+            fb, fa, cb, ca, min_w = self._frame_pads(group)
+        else:
+            fb = fa = cb = ca = min_w = 0.0
+        flow_size, cross_size = fb + block.flow + fa, cb + block.cross + ca
+        if self.lr:
+            flow_size = max(flow_size, min_w)
+        else:
+            cross_size = max(cross_size, min_w)
+        order = min((self.exec[n.id] for n in self.g.nodes_under(group.id)), default=1e9)
+        return _Item(f"g:{group.id}", order, flow_size, cross_size, block=block, inner=(fb, cb))
 
     # ------------------------------------------------------------------ scene
 
@@ -1262,11 +1271,7 @@ class _Level:
                 block.nodes[it.node] = (it.flow + it.inner[0], it.cross + it.inner[1])
                 continue
             inner = it.block.shifted(it.flow + it.inner[0], it.cross + it.inner[1])
-            block.nodes.update(inner.nodes)
-            block.frames.update(inner.frames)
-            block.routes += inner.routes
-            block.sides.update(inner.sides)
-            block.notes += inner.notes
+            block.embed(inner)
             child_in.update(inner.in_paths)
             child_out.update(inner.out_paths)
             group_id = it.key[2:]

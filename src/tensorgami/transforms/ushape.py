@@ -24,8 +24,8 @@ class FoldUShape:
     with its level and side (``U_LEVEL``, ``U_SIDE``): the layers before the outermost skip
     open the top encoder row, those after its merge close the top decoder row (U-Net's first
     convolutions and its 1 × 1 output layer). The modules inside lose their frames: the U
-    shows the levels instead. Residual networks (skips one after another, not nested) are
-    untouched.
+    shows the levels instead; only a block folded ×N keeps its frame, which says so. Residual
+    networks (skips one after another, not nested) are untouched.
     """
 
     name = "fold-u-shape"
@@ -49,6 +49,11 @@ class FoldUShape:
         region = [n for n in graph.nodes if n.id in under and n.category is not OpCategory.IO]
         gid = f"{USHAPE}:{home or 'model'}"
         place = {n.id: _place(index[n.id], sources, merges) for n in region}
+        stacks = _stacks(graph, home)
+        in_stack = {n.id: g for g in stacks for n in graph.nodes_under(g)}
+        for g in stacks:  # whole, on the level where it begins
+            members = [n.id for n in graph.nodes_under(g)]
+            place |= dict.fromkeys(members, place[members[0]])
         hidden = self._hidden(len(skips))
         nodes = []
         for n in graph.nodes:
@@ -57,13 +62,15 @@ class FoldUShape:
                 if level in hidden:
                     continue
                 params = {**n.params, U_LEVEL: level, U_SIDE: side}
-                n = dataclasses.replace(n, group=gid, params=params)
+                group = n.group if n.id in in_stack else gid
+                n = dataclasses.replace(n, group=group, params=params)
             nodes.append(n)
         gone = {n for n, (level, _) in place.items() if level in hidden}
         edges = [e for e in graph.edges if e.source not in gone and e.target not in gone]
         if hidden:
             edges += _bridges(graph, place, hidden, skips)
-        groups = [*graph.groups, Group(gid, USHAPE, parent=home)]
+        groups = [dataclasses.replace(g, parent=gid) if g.id in stacks else g for g in graph.groups]
+        groups.append(Group(gid, USHAPE, parent=home))
         return PruneEmptyGroups().apply(rebuild(graph, nodes=nodes, edges=edges, groups=groups))
 
     def _hidden(self, levels: int) -> set[int]:
@@ -89,13 +96,16 @@ def _bridges(graph: Graph, place: dict, hidden: set[int], skips) -> list[Edge]:
 
 def _nested_skips(graph: Graph, index: dict[str, int]) -> list[tuple[str, str]]:
     """The longest run of skips (source → merge) nested inside each other, outermost first.
-    A skip leaves an encoder layer (not a graph input) and stays inside one model."""
+    A skip leaves an encoder layer (not a graph input) and stays inside one model. One that ends
+    inside a block folded ×N is a residual of that block, not a level."""
     skips = []
     for e in graph.edges:
         merge, source = graph.node(e.target), graph.node(e.source)
         if e.kind is not EdgeKind.DATA or merge.category is not OpCategory.MERGE:
             continue
         if source.is_input or _model(source.id) != _model(merge.id):
+            continue
+        if any(g.count > 1 for g in (graph.group(merge.group), *graph.ancestors(merge.group))):
             continue
         if len(data_inputs(graph, merge.id)) >= 2 and index[merge.id] - index[e.source] >= 3:
             skips.append((index[e.source], index[merge.id], e.source, merge.id))
@@ -114,6 +124,15 @@ def _nested_skips(graph: Graph, index: dict[str, int]) -> list[tuple[str, str]]:
         chain.append((skips[j][2], skips[j][3]))
         j = previous[j]
     return chain[::-1]
+
+
+def _stacks(graph: Graph, home: str) -> list[str]:
+    """The blocks folded ×N below ``home`` (the outermost, where they nest)."""
+    found: list[str] = []
+    for g in graph.descendants(home):  # a group comes before those inside it
+        if g.count > 1 and not any(a.id in found for a in graph.ancestors(g.id)):
+            found.append(g.id)
+    return found
 
 
 def _model(node_id: str) -> str:

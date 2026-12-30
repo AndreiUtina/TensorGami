@@ -7,6 +7,32 @@ versions).
 
 ## [Unreleased]
 
+### Added
+
+- The dilation of a convolution in its label: `64, d2`, like `s2` for a stride of 2.
+
+### Changed
+
+- Only true copies fold into one frame marked ×N. Blocks whose settings differ are drawn one by
+  one: a 1×1 convolution before a depthwise 3×3 one, dilations of 1, 2, 4 and 8, coupling
+  layers that take turns with the halves of their input, attention over rows and then columns.
+  Dropout rates and other decimal numbers may follow the depth, and the folded box then leaves
+  them out instead of showing the first copy's.
+- A frame ×N ends at a copy that feeds another part of the network, and holds only copies with
+  the same inputs (not a first layer that alone reads a mask), so every wire starts and ends
+  where it really does.
+- A block repeated ×N keeps its frame and its count inside a U.
+
+### Fixed
+
+- Networks with repeats inside repeats could stop with an error (EfficientNet, MobileNetV3).
+- A U-Net with several equal blocks per level was drawn with one of them and no count, so half
+  of its layers were missing. Residual connections nested inside a repeated block (Mamba) were
+  taken for a U.
+- At the stage level, the number of layers of a stage counted a repeated block once: the
+  gallery's CNN said "5 layers" where there are 10.
+- A name the user gave to one of several equal blocks was lost.
+
 ## [0.2.0] — 2026-10-18
 
 Figures that move and figures for print: animations of the model running (data travelling

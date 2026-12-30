@@ -112,8 +112,9 @@ wins, so no font has to be bundled. Labels support `x_{t-1}` (subscript) and `h^
 are never mangled.
 
 Formatting conventions: `3×3` kernels, `64×56×56` shapes (C×H×W, channels first, batch
-omitted), `512→2048` for width changes, `p = 0.5` for probabilities, and the activation after
-a comma ("64, ReLU").
+omitted), `512→2048` for width changes, `p = 0.5` for probabilities, `s2`, `d2` and `g32` for
+a stride of 2, a dilation of 2 and 32 groups (left out when 1), and the activation after a
+comma ("64, s2, ReLU").
 
 ## 6. Layout
 

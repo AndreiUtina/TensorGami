@@ -54,7 +54,7 @@
       <polyline points="156,21.5 182,26" fill="none" stroke="#a3a7ac" stroke-width="0.64" stroke-linejoin="round"/>
       <rect x="156" y="16" width="26" height="144" fill="none" stroke="#727780" stroke-width="0.8" stroke-linejoin="round"/>
       <text x="169" y="152.38" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" transform="rotate(-90 169 148)" fill="#262a31">blocks</text>
-      <text x="170.05" y="39.12" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" transform="rotate(-90 170.05 35.8)" text-anchor="end" fill="#4b5563">5 layers</text>
+      <text x="170.05" y="39.12" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" transform="rotate(-90 170.05 35.8)" text-anchor="end" fill="#4b5563">10 layers</text>
     </g>
     <g class="tg-node tg-resample" data-id="n18">
       <polygon points="204,21.5 230,26 230,160 204,160" fill="#c8eee3" fill-opacity="0.92"/>
