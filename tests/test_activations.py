@@ -140,6 +140,66 @@ def test_a_block_folded_n_times_has_one_activation_per_pass():
     assert cells and all(len(fig.activations[k]) == 3 for k in cells)
 
 
+class Layer(nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.linear, self.norm = nn.Linear(8, 8), nn.LayerNorm(8)
+
+    def forward(self, x):
+        return x + self.norm(self.linear(x))
+
+
+class Tapped(nn.Module):
+    """Five layers in a row; the second also feeds a head."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.layers, self.head = nn.Sequential(*(Layer() for _ in range(5))), nn.Linear(8, 2)
+
+    def forward(self, x):
+        middle = self.layers[1](self.layers[0](x))
+        return self.layers[4](self.layers[3](self.layers[2](middle))), self.head(middle)
+
+
+@pytest.mark.parametrize(
+    ("make", "stacks"),
+    [
+        # two layers in each of three stages: a pass is a stage, and shows its first layer
+        (
+            lambda: nn.Sequential(*(nn.Sequential(Layer(), Layer()) for _ in range(3))),
+            {"0": ["0.0", "1.0", "2.0"]},
+        ),
+        (
+            Tapped,
+            {"layers.0": ["layers.0", "layers.1"], "layers.2": [f"layers.{k}" for k in "234"]},
+        ),
+    ],
+    ids=["nested", "cut"],
+)
+def test_each_pass_shows_its_own_copy_of_a_stack(make, stacks):
+    torch.manual_seed(0)
+    model, x = make(), torch.randn(1, 8)
+    highest, hooks = {}, []  # what each linear layer produces, from a run of our own
+    for name, module in model.named_modules():
+        if isinstance(module, nn.Linear):
+
+            def remember(module, inputs, out, name=name):
+                highest[name] = out.max().item()
+
+            hooks.append(module.register_forward_hook(remember))
+    model(x)
+    for hook in hooks:
+        hook.remove()
+
+    fig = tg.draw(model, x, activations=True)
+    for stack, layers in stacks.items():
+        assert fig.graph.group(stack).count == len(layers)
+        linear = next(n for n in fig.graph.nodes_under(stack) if n.op == "Linear")
+        assert [a.high for a in fig.activations[linear.id]] == pytest.approx(
+            [highest[f"{layer}.linear"] for layer in layers]
+        )
+
+
 def test_an_unrolled_recurrence_shows_each_step():
     make, example = REFERENCE["convlstm"]
     fig = tg.draw(make(), example(), activations=True)  # unrolled: a time × layer grid

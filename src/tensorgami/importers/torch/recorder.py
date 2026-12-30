@@ -224,12 +224,22 @@ def _function_name(func: Any) -> str:
 
 
 def _scalars(args: tuple, kwargs: dict) -> dict[str, Any]:
-    """Plain Python settings of a functional call (``dim=1``, ``p=0.1``, split sizes, …)."""
+    """Plain Python settings of a functional call: ``dim=1``, ``p=0.1``, split sizes, axes
+    (``permute((0, 2, 1))``), an index (``x[:, 4:]``; ``x[4:]`` as ``x[(4:,)]``)…"""
     out: dict[str, Any] = {}
-    positional = [a for a in args if isinstance(a, _SCALARS)]
+    positional = [(a,) if isinstance(a, slice) else a for a in args if _is_setting(a)]
     if positional:
         out["args"] = tuple(positional)
     for key, value in kwargs.items():
-        if isinstance(value, _SCALARS):
+        if _is_setting(value):
             out[key] = value
     return out
+
+
+def _is_setting(value: Any) -> bool:
+    """A number, a name, a slice, or a tuple or list of these; not data."""
+    if isinstance(value, slice):
+        value = (value.start, value.stop, value.step)
+    if isinstance(value, (tuple, list)):
+        return all(v is None or v is Ellipsis or _is_setting(v) for v in value)
+    return isinstance(value, _SCALARS)

@@ -8,7 +8,7 @@ import shutil
 import xml.etree.ElementTree as ET
 
 import pytest
-from ir_fixtures import convlstm, transformer
+from ir_fixtures import convlstm, transformer, unet
 
 from tensorgami.api.animation import Animation, timeline
 from tensorgami.api.figure import Figure
@@ -16,6 +16,7 @@ from tensorgami.ir import GraphBuilder
 from tensorgami.layout import layout
 from tensorgami.render import Emphasis, FrameState, render_svg
 from tensorgami.transforms import simplify
+from tensorgami.transforms.ushape import FoldUShape
 from tensorgami.vocabulary import EdgeKind
 from tensorgami.vocabulary import OpCategory as C
 
@@ -64,6 +65,14 @@ def test_a_repeated_block_plays_its_passes(theme):
     passes = [s.badges[block.id] for s in steps if block.id in s.badges]
     each = len(passes) // 3
     assert each > 1 and passes == [f"{k}/3" for k in (1, 2, 3) for _ in range(each)]
+
+
+def test_blocks_in_a_u_play_their_passes_one_level_after_the_other(theme):
+    graph = FoldUShape().apply(simplify(unet(3, blocks=2), 2))
+    steps = timeline(graph, layout(graph, theme))
+    played = [next(iter(s.badges.items())) for s in steps if s.badges]
+    order = [f"{side}{k}.blocks.0" for side, ks in (("down", "012"), ("up", "210")) for k in ks]
+    assert list(dict.fromkeys(played)) == [(g, n) for g in order for n in ("1/2", "2/2")]
 
 
 def test_steps_build_up_and_end_with_the_still_figure(theme):

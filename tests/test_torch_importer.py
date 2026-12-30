@@ -16,7 +16,7 @@ from models.convlstm import ConvLSTMCell, ConvLSTMForecaster  # noqa: E402
 
 from tensorgami.importers import ImporterError, UnclassifiedOpWarning  # noqa: E402
 from tensorgami.importers.torch import TorchImporter, trace  # noqa: E402
-from tensorgami.ir import GraphValidator, to_json  # noqa: E402
+from tensorgami.ir import GraphValidator, from_json, to_json  # noqa: E402
 from tensorgami.vocabulary import EdgeKind, OpCategory  # noqa: E402
 
 
@@ -277,6 +277,28 @@ def test_untraced_output_view_and_outside_constant():
     (view,) = ops(g, "getitem")
     assert g.successors(view.id)[0].op == "output"
     assert view.output_shapes == ((3,),)
+
+
+def test_axes_sizes_and_slices_are_recorded_but_not_data():
+    """What tells x[:, :4] from x[:, 4:], or attention over rows from attention over columns."""
+
+    class Indexing(nn.Module):
+        def forward(self, x):
+            index = x.argmax(1)[0]
+            return x[:, 4:], x[1:], x[..., 0], x[:, ::2, None], x.permute((0, 2, 1)), x[:, index]
+
+    graph = trace(Indexing(), torch.randn(2, 8, 4))
+    recorded = [n.params.get("args") for n in graph.nodes if n.op in ("getitem", "permute")]
+    assert recorded == [
+        (0,),  # argmax(1)[0]
+        ((":", "4:"),),
+        (("1:",),),
+        (("...", 0),),
+        ((":", "::2", None),),
+        ((0, 2, 1),),
+        None,  # an index computed from the data is no setting
+    ]
+    assert from_json(to_json(graph)) == graph
 
 
 def test_unknown_operations_warn_but_do_not_fail():

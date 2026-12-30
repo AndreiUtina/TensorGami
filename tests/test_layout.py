@@ -38,6 +38,32 @@ NO_WRAP = LayoutOptions(wrap_width=None, wrap_height=None)
         (
             Node(
                 "n",
+                "Conv1d",
+                C.CONV,
+                params={
+                    "kernel_size": (3,),
+                    "out_channels": 64,
+                    "stride": (2,),
+                    "dilation": (4,),
+                    "groups": 8,
+                },
+            ),
+            "Conv 3",
+            "64, s2, d4, g8",
+        ),
+        (
+            Node(
+                "n",
+                "Conv2d",
+                C.CONV,
+                params={"kernel_size": (3, 3), "out_channels": 8, "dilation": (1, 2)},
+            ),
+            "Conv 3×3",
+            "8, d1×2",
+        ),
+        (
+            Node(
+                "n",
                 "ConvTranspose2d",
                 C.CONV,
                 params={"kernel_size": (4, 4), "out_channels": 1, "stride": (1, 1)},
@@ -83,6 +109,7 @@ NO_WRAP = LayoutOptions(wrap_width=None, wrap_height=None)
         (Node("n", "add", C.MERGE, params={"folded": ("relu",)}), "+", "ReLU"),
         (Node("n", "cat", C.MERGE), "‖", ""),
         (Node("n", "mul", C.OTHER, params={"args": (0.5,), "folded": ("exp",)}), "× 0.5", "exp"),
+        (Node("n", "sum", C.OTHER, params={"args": ((1, 2),)}), "sum", ""),  # its axes: not shown
         (Node("n", "randn_like", C.STOCHASTIC), "ε ~ N(0, I)", ""),
         (Node("n", "input", C.IO, label="image"), "image", ""),
         (Node("n", "Dropout", C.REGULARIZATION, params={"p": 0.5}), "Dropout", "p = 0.5"),

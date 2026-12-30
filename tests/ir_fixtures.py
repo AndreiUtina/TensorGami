@@ -161,11 +161,24 @@ def transformer(layers: int = 2) -> Graph:
     return b.build()
 
 
-def unet(levels: int = 3, *, stem: bool = False) -> Graph:
+def unet(levels: int = 3, *, stem: bool = False, blocks: int = 0) -> Graph:
     """A small U-Net: per level, encoder Conv → ReLU → MaxPool (the skip leaves after the ReLU);
     a bottleneck Conv; per level, decoder ConvTranspose → cat with the skip → Conv; a 1×1 head.
-    ``stem``: a Conv before the first level, ahead of the outermost skip."""
+    ``stem``: a Conv before the first level, ahead of the outermost skip. ``blocks``: as many
+    equal residual blocks at the end of each level, encoder (before the skip) and decoder."""
     b = GraphBuilder("unet", root_type="UNet")
+
+    def residuals(x: str, name: str) -> str:
+        for i in range(blocks):
+            g = b.group(f"{name}.blocks.{i}", "Residual")
+            shape = b.get(x).output_shapes[0]
+            conv = b.node("Conv2d", category=C.CONV, group=g, module=f"{g}.conv", outputs=[shape])
+            add = b.node("add", category=C.MERGE, group=g, outputs=[shape])
+            b.chain([x, conv, add])
+            b.edge(x, add)
+            x = add
+        return x
+
     x = b.input((1, 3, 64, 64), label="image")
     if stem:
         first = b.node("Conv2d", category=C.CONV, module="stem", outputs=[(1, 8, 64, 64)])
@@ -179,6 +192,7 @@ def unet(levels: int = 3, *, stem: bool = False) -> Graph:
         b.edge(x, conv)
         act = b.node("relu", category=C.ACTIVATION, outputs=[(1, channels, size, size)])
         b.edge(conv, act)
+        act = residuals(act, f"down{k}")
         skips.append((act, channels, size))
         size //= 2
         x = b.node(
@@ -202,6 +216,7 @@ def unet(levels: int = 3, *, stem: bool = False) -> Graph:
         b.edge(up, cat)
         x = b.node("Conv2d", category=C.CONV, module=f"up{k}.conv", outputs=[(1, ch, sz, sz)])
         b.edge(cat, x)
+        x = residuals(x, f"up{k}")
     head = b.node("Conv2d", category=C.CONV, module="head", outputs=[(1, 1, 64, 64)])
     b.edge(x, head)
     b.output(head, label="mask")

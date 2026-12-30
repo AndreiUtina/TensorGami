@@ -1,0 +1,180 @@
+# Plan for 0.3.0: ten improvements
+
+From the audit of Tensorgami 0.2.0 on 2026-12-30. Each improvement is one commit package: a
+single commit with the code, its tests, the docs and a changelog entry, and the gallery rebuilt
+if drawings change. The full test suite and ruff pass before every commit.
+
+Status: ✅ done · 🔶 waiting on user · ⬜ not started (as in the [roadmap](../roadmap.md))
+
+| # | Improvement | Goal | Size | Status |
+|---|---|---|---|---|
+| 1 | [Fold only true copies](#1-fold-only-true-copies) | complex and unusual networks | S | ✅ |
+| 2 | [One track per tensor](#2-one-track-per-tensor) | visual quality, complex networks | L | ⬜ |
+| 3 | [Fit any network on the page](#3-fit-any-network-on-the-page) | complex networks, visual quality | L | ⬜ |
+| 4 | [Fold parallel branches and loops](#4-fold-parallel-branches-and-loops) | complex networks | M | ⬜ |
+| 5 | [Hide the bookkeeping](#5-hide-the-bookkeeping) | complex and unusual networks | M | ⬜ |
+| 6 | [Open the vocabulary](#6-open-the-vocabulary) | unusual networks | M | ⬜ |
+| 7 | [Shared weights, 1-D and 3-D volumes](#7-shared-weights-1-d-and-3-d-volumes) | unusual networks | M | ⬜ |
+| 8 | [Sharper drawing](#8-sharper-drawing) | visual quality | M | ⬜ |
+| 9 | [Plot style](#9-plot-style) | plots | M | ⬜ |
+| 10 | [Plot backend](#10-plot-backend) | plots | M | ⬜ |
+
+**Order.** 1 comes first because it fixes figures that are wrong. 3 builds on 2, and 10 on 9.
+9 and 10 are independent of the rest, so they can be done at any point. 2, 3 and 8 change
+existing gallery figures, so each gets before/after pictures to approve before its commit.
+
+## What the audit found
+
+The test suite is healthy (944 passed, 2 skipped). The audit also drew 32 figures of 30 networks
+that are not in the gallery: 8 from torchvision, 6 from Hugging Face and 16 written for it (graph,
+flow, diffusion, mixture-of-experts, operator-learning and others). Below, these are the **test
+networks**. Since package 1 they are in the repository (`tests/models/zoo.py`), so every "done
+when" can be measured again. CI has neither torchvision nor Hugging Face's transformers and
+skips those 14.
+
+- **Tracing is solid.** Of 12 unusual features tried (checkpointing, `vmap`, custom autograd
+  functions, sparse and complex tensors…), 10 are drawn correctly.
+- **Folding is not.** It crashes on two test networks, and merges layers that differ.
+- **Wiring and page fit break down on large networks.** Wires of different tensors overlap, and two
+  figures are over 10,000 px wide.
+
+## The packages
+
+### 1. Fold only true copies
+
+- **Before:** EfficientNet-B0 and MobileNetV3-small crashed. Layers with different settings were
+  drawn as copies: a 1×1 convolution followed by a 3×3 depthwise one became "Conv 1×1 ×2", and
+  dilations 1, 2, 4, 8 became "Conv 3×3 ×4".
+- **Change:** compare the layers' settings as well as their shapes (except dropout rates and other
+  decimal numbers, which often follow the depth); fold nested repeats from the outside in; show
+  dilation in the label.
+- **Found on the way, and fixed too:**
+  - A frame ×N hid how its copies are wired: a head on the second of four layers seemed to read the
+    last one, and a mask for the first layer seemed to go to all. A new frame now begins there.
+  - Slices and axes were not recorded, so attention over rows and then columns looked like copies.
+  - Counts got lost. A U-Net with two equal blocks per level showed one and no ×2, the ×3 of Mamba
+    was gone, and stages counted a repeated block once.
+- **Files:** `transforms/` (`repeats.py`, `levels.py`, `ushape.py`), `layout/` (`labels.py`,
+  `layered.py`, `ushape.py`), `importers/torch/`
+- **Result:** all 32 figures draw, and each folds exactly what repeats. One gallery figure changes,
+  because it was wrong: a stage of the small CNN has 10 layers, not 5.
+- **Commit:** `fold only true copies, nested repeats included`
+
+### 2. One track per tensor
+
+- **Today:** wires of different tensors can share one vertical line. In the graph network's figure
+  this makes the two inputs look swapped. In four test networks (diffusion U-Net, DenseNet-121, T5,
+  Mixtral) a wire runs through a box, and in 17 of the 35 default gallery figures one runs within
+  8 px of the image border. In vertical and `origami` U-Nets, shape labels cover box names.
+- **Change:** each tensor gets its own track between two columns, the gap widens to hold them and
+  their labels, and wires keep clear of boxes and of the border.
+- **Files:** `layout/layered.py`, `layout/ushape.py`, new rules in `tests/layout_checks.py`
+- **Done when:** the test networks and the gallery have no shared tracks, no wire through a box, no
+  label on a box and no wire within 8 px of the border.
+- **Commit:** `give each tensor its own wire track`
+
+### 3. Fit any network on the page
+
+- **Today:** a row can only end where a single wire continues, so one long skip connection turns
+  wrapping off. 12 of the 32 figures are wider than 2,000 px (DenseNet-121: 25,724 px). In the six
+  tried at `width="7in"`, the text is 0.8–2.0 pt; our own minimum for print is 7 pt.
+- **Change:** rows can end anywhere, and the wires in flight continue side by side into the next
+  row. A new `level="auto"` closes modules, innermost first, until the text is readable.
+- **Files:** `layout/layered.py`, `transforms/levels.py`, `api/fit.py`
+- **Done when:** no test network is wider than 2,000 px, and `width="7in", level="auto"` gives at
+  least 7 pt text on all of them.
+- **Commit:** `fit any network on the page`
+
+### 4. Fold parallel branches and loops
+
+- **Today:** only modules that follow one another are folded. A mixture of experts is drawn as 8
+  identical frames, and a loop over two module lists (as in the Fourier neural operator, FNO) is
+  drawn in full.
+- **Change:** identical parallel branches become one stacked card with "×8". A repeating run of
+  layers folds even when no module encloses it.
+- **Files:** `ir/model.py`, `transforms/repeats.py`, `layout/`, `render/`
+- **Done when:** the mixture of experts shows one expert ×8, and FNO one block ×4. Mixtral is not
+  promised: its experts receive different numbers of tokens, so their shapes differ.
+- **Commit:** `fold parallel branches and loops`
+
+### 5. Hide the bookkeeping
+
+- **Today:** shape, mask and position arithmetic is drawn like layers. "Other operation" makes up 56
+  of 75 boxes in NeRF and 17 of 35 in LLaMA. A custom RMSNorm appears as `pow`, `mean`, `rsqrt`, and
+  branches that reach no output are drawn too.
+- **Change:** a run of arithmetic without weights becomes one box, a custom normalisation module
+  becomes one box, and dead branches are dropped. `level="operators"` still shows everything. First,
+  outputs inside a dataclass must be recognised: today they get no output box, so their whole
+  network would count as a dead branch.
+- **Files:** `transforms/collapse.py`, a new transform, `importers/torch/`
+- **Done when:** together with 6, no test network has more than 20 % "Other operation" boxes (8 do
+  today).
+- **Commit:** `hide bookkeeping operations`
+
+### 6. Open the vocabulary
+
+- **Today:** `overrides` works for modules only, although the warning about unknown operations
+  recommends it for functions too. New categories are rejected, FFT and graph operations have no
+  name of their own, and a TorchScript submodule stops the drawing with an error.
+- **Change:** one call registers an operation or a category with its colour and shape; overrides
+  work for functions; FFT, graph and sparse operations join the catalogue; a TorchScript submodule
+  is drawn as one closed box; `tg.draw(graph)` accepts a graph built or edited by hand.
+- **Files:** `vocabulary.py`, `importers/torch/`, `style/`, `api/draw.py`, a decision record
+- **Done when:** the graph network and FNO have no "Other operation" box, and an example adds a
+  "message passing" category without touching Tensorgami's code.
+- **Commit:** `open the vocabulary to new operations and categories`
+
+### 7. Shared weights, 1-D and 3-D volumes
+
+- **Today:** tied embedding and output weights, or the two arms of a Siamese network, look
+  independent, although the styles already define a "Shared weights" wire. `view="volume"` draws
+  Conv1d and Conv3d networks as plain boxes.
+- **Change:** the importer records which layers use the same weights, and the figure links them.
+  Audio-like (1-D) and video-like (3-D) convolutions get volumes of their own.
+- **Files:** `importers/torch/`, `transforms/volume.py`, `layout/volume.py`
+- **Done when:** both kinds of sharing show in the figure and its legend, and a Conv1d and a Conv3d
+  example join the gallery in volume view.
+- **Commit:** `show shared weights and 1-d / 3-d volumes`
+
+### 8. Sharper drawing
+
+- **Today:** the patch behind a wire label touches 98 of 563 arrowheads in the default gallery
+  (bounding-box estimate), and keeps the page colour on a grey frame. Wires turn at hard corners.
+  Pill ends are true arcs in SVG but not in PNG and PDF. PDFs embed Type 3 fonts, which some paper
+  submission systems reject.
+- **Change:** patches match their frame and spare arrowheads; bends are rounded, by an amount each
+  style sets; PNG and PDF use true arcs; PDFs embed TrueType fonts.
+- **Files:** `render/edges.py`, `render/mpl.py`, `render/svg.py`, `api/figure.py`, the style files
+- **Done when:** no patch touches an arrowhead, corners match in all three formats, and saved PDFs
+  hold no Type 3 font. (Tried: the font setting works; a test PDF grew from 21 to 42 kB.)
+- **Commit:** `sharper drawing and truetype pdfs`
+
+### 9. Plot style
+
+- **Today:** Tensorgami only draws networks, and its colours cannot be reused for lines as they are.
+  In the default style, neighbouring ones look alike to colour-blind readers (as in matplotlib's own
+  `tab10`), and the `colorblind` palette is too pale for lines.
+- **Change:** a new `plots` component turns any Tensorgami style, variants included, into matplotlib
+  settings: line colours, colour maps, fonts, grid and sizes. `tg.plots.use("default")` sets it for
+  a session or script, `with tg.plots.style("etching"):` for one figure.
+- **Files:** new `plots/`, `tests/test_architecture.py`, a decision record
+- **Done when:** line, scatter, bar, histogram, error-bar and heatmap examples are in the gallery
+  for every style, and a test checks the colours for colour-blind readers. (Found: seven of
+  Tensorgami's hues that pass; one, `#ca8a04`, is just under 3:1 contrast on white and needs a small
+  change.)
+- **Commit:** `add plot style`
+
+### 10. Plot backend
+
+- **Today:** `retina` makes notebook plots sharper, not better looking.
+- **Change:** one line, `%matplotlib tensorgami` or `%load_ext tensorgami`, and ordinary matplotlib
+  code gives double-resolution images in the style of package 9. It adds what settings alone cannot,
+  such as no grid over images and rounded bar ends. It only touches what is still at matplotlib's
+  default, never data or axis limits.
+- **Files:** `plots/backend.py`, `__init__.py`, an entry point in `pyproject.toml`
+- **Done when:** a real notebook, run from start to end, shows the same image through either line,
+  and `%load_ext` also works on matplotlib 3.7, the oldest version we support.
+- **Trial:** a prototype loads both ways in IPython 8.31 with matplotlib 3.10, giving 1280 × 960
+  images shown at 640 × 480, as `retina` does. Jupyter, VS Code and older versions are untested.
+  `%matplotlib tensorgami` needs matplotlib 3.9 or later, and one reinstall of Tensorgami.
+- **Commit:** `add plot backend`

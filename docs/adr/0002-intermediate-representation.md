@@ -38,6 +38,20 @@ Rules:
   one group.
 - JSON serialisation with a schema version, for test fixtures and caching.
 
+*What counts as a copy (2026-12-30):* blocks fold into one frame ×N when their sub-modules,
+operations, shapes, settings and inner wiring (in argument order) are equal. Only dropout
+rates, other decimal numbers (they may follow the depth) and the names of weights may differ,
+and the folded box then leaves them out: it says only what holds for every copy.
+
+One frame must also be able to show how the copies are wired. All copies have the same inputs,
+and a later one takes each of them from the copy before it or from where the first copy takes
+it (a mask for every layer). An output leaves from the last copy, or from every copy to a box of
+its own, all of one kind (the long skips of a U-ViT). Where that fails, a new frame begins; a
+stack inside a time step is cut at the same copies in every step.
+
+A count is never lost on the way: a stage counts the layers of every copy, and a block folded
+×N keeps its frame inside a U.
+
 ## Alternatives considered
 
 - **networkx graphs.** They are flexible, but untyped (attributes are free-form dicts), add a
