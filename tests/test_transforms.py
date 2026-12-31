@@ -330,6 +330,29 @@ def test_collapse_groups_at_depth_one():
         CollapseGroups(depth=0)
 
 
+def test_equal_blocks_number_their_outputs_alike():
+    """Only the last of three equal blocks hands out its first layer, too. As one box, each has
+    both outputs, so the box that stands for all three has the one that is read."""
+    b = GraphBuilder("m", root_type="M")
+    last = b.input((1, 8))
+    for k in range(3):
+        group = b.group(f"blocks.{k}", "Block", module=f"blocks.{k}")
+        first, second = (
+            b.node("Linear", category=C.LINEAR, group=group, outputs=[(1, 8)]) for _ in range(2)
+        )
+        b.chain([last, first, second])
+        last = second
+    merge = b.node("add", category=C.MERGE, outputs=[(1, 8)])
+    b.edge(last, merge)
+    b.edge(first, merge)
+    b.output(merge)
+    g = simplify(b.build(), Level.STAGES)
+    assert ops(g) == ["input", "Block", "add", "output"]
+    (block,) = by_op(g, "Block")
+    assert len(block.output_shapes) == 2 and g.group(block.group).count == 3
+    assert {e.source_port for e in g.out_edges(block.id)} == {0, 1}
+
+
 def test_collapse_to_system_keeps_inputs_and_outputs():
     g = CollapseToSystem().apply(vae())
     assert ops(g) == ["input", "VAE", "output", "output", "output"]

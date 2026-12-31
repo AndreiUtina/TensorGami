@@ -84,9 +84,12 @@ colour: a convolutional encoder is a `conv` node drawn as a trapezoid.
 | `training` | `#b91c1c` | dashed 6-4 | open | loss terms, gradients, other training-only paths |
 | `tied` | `#64748b` | dotted 2-3 | none | weight sharing between nodes |
 
-- **Routing is orthogonal.** Edges attach to the middle of a side and bend at right angles;
-  residual/skip edges run in a lane beside the main axis (right of a vertical stack, below a
-  horizontal chain).
+- **Routing is orthogonal.** Edges attach to the middle of a side (several outputs of one box:
+  side by side) and bend at right angles; residual/skip edges run in a lane beside the main axis
+  (right of a vertical stack, below a horizontal chain).
+- **One line per tensor.** Parallel wires are 8 px apart, and 8 px or more from the edge of the
+  figure. Only wires that end at the same box may join on the way there, and none passes through
+  a box.
 - **Folded recurrence** uses a small loop with a filled square (■) marking the one-step delay
   (Goodfellow et al.). Unrolled views draw no delay marker, because time is the x-axis.
 - Arrowheads are 8 × 7 px. Filled heads stand for information, open heads for training
@@ -122,15 +125,17 @@ comma ("64, s2, ReLU").
   Layer nodes are at least 96 px wide; gates, merges and short tensor pills can be narrower.
 - **Spacing:** 32 px between consecutive layers, 16 px between neighbours; where a wire carries
   a shape label, the gap is the label's width plus 16 px, so that `64×16×16` fits between the
-  nodes (twice that where the wire bends: the label sits on one half). Rows wrapped from a
-  long figure are 40 px apart; frames are padded by 10 px, with 16 px for a title.
+  nodes (twice that where the wire bends: the label sits on one half). It widens where several
+  wires turn and need more room. Rows wrapped from a long figure are 40 px apart; frames are
+  padded by 10 px, with 16 px for a title.
 - **Direction:**
   - feed-forward chains run left → right (and wrap into rows when wider than the page);
   - deep stacks of identical blocks (Transformer, ResNet stage) run top → bottom;
   - unrolled recurrence puts time on the x-axis and layer depth on the y-axis (input at the
     bottom).
 - **Edge labels:** above horizontal segments and to the right of vertical ones, on a white
-  halo so they stay legible where lines cross.
+  halo so they stay legible where lines cross. If something is in the way there, a label moves
+  along its wire; it never covers a box, a title or another label.
 - **Groups** keep 14 px padding. The title sits inside the top-left corner and the badge sits
   on the top-right border.
 - **Legend:** placed below the diagram (or to its right for tall diagrams), listing only the

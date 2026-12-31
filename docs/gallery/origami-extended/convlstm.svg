@@ -85,17 +85,17 @@
       <circle cx="427.2" cy="250" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="48,38 48,60 48,73 51.6,73" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="48,38 48,73 51.6,73" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="57,73 51,75.25 51,70.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="48" cy="38" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="48,38 48,60 48,131 51.6,131" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="48,38 48,131 51.6,131" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="57,131 51,133.25 51,128.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="48" cy="38" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="48,38 48,60 48,189 51.6,189" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="48,38 48,189 51.6,189" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="57,189 51,191.25 51,186.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="48" cy="38" r="2.2" fill="#6a707a"/>
     </g>

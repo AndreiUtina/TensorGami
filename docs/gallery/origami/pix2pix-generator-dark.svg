@@ -5,7 +5,7 @@
   </g>
   <g class="tg-edges">
     <g class="tg-edge tg-edge-data">
-      <polyline points="169,208 169,224 118,224 118,240.6" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="169,208 169,227 118,227 118,240.6" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="118,246 115.75,240 120.25,240" fill="#777c85" stroke="#777c85" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="169" cy="208" r="2.2" fill="#777c85"/>
     </g>
@@ -15,7 +15,7 @@
       <circle cx="131" cy="342" r="2.2" fill="#777c85"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="169,438 169,454 118,454 118,470.6" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="169,438 169,457 118,457 118,470.6" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="118,476 115.75,470 120.25,470" fill="#777c85" stroke="#777c85" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="169" cy="438" r="2.2" fill="#777c85"/>
     </g>
@@ -25,7 +25,7 @@
       <circle cx="131" cy="572" r="2.2" fill="#777c85"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="169,668 169,684 118,684 118,700.6" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="169,668 169,687 118,687 118,700.6" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="118,706 115.75,700 120.25,700" fill="#777c85" stroke="#777c85" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="169" cy="668" r="2.2" fill="#777c85"/>
     </g>
@@ -35,7 +35,7 @@
       <circle cx="131" cy="802" r="2.2" fill="#777c85"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="169,898 169,914 147,914 147,930.6" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="169,898 169,917 147,917 147,930.6" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="147,936 144.75,930 149.25,930" fill="#777c85" stroke="#777c85" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="169" cy="898" r="2.2" fill="#777c85"/>
     </g>
@@ -55,7 +55,7 @@
       <circle cx="182" cy="802" r="2.2" fill="#777c85"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="249,936 249,920 226,920 226,819.4" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="249,936 249,917 226,917 226,819.4" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="226,814 228.25,820 223.75,820" fill="#777c85" stroke="#777c85" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="249" cy="936" r="2.2" fill="#777c85"/>
     </g>
@@ -75,7 +75,7 @@
       <circle cx="182" cy="572" r="2.2" fill="#777c85"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="327,706 327,690 226,690 226,589.4" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="327,706 327,687 226,687 226,589.4" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="226,584 228.25,590 223.75,590" fill="#777c85" stroke="#777c85" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="327" cy="706" r="2.2" fill="#777c85"/>
     </g>
@@ -95,7 +95,7 @@
       <circle cx="182" cy="342" r="2.2" fill="#777c85"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="327,476 327,460 226,460 226,359.4" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="327,476 327,457 226,457 226,359.4" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="226,354 228.25,360 223.75,360" fill="#777c85" stroke="#777c85" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="327" cy="476" r="2.2" fill="#777c85"/>
     </g>
@@ -115,7 +115,7 @@
       <circle cx="182" cy="112" r="2.2" fill="#777c85"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="327,246 327,230 226,230 226,129.4" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="327,246 327,227 226,227 226,129.4" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="226,124 228.25,130 223.75,130" fill="#777c85" stroke="#777c85" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="327" cy="246" r="2.2" fill="#777c85"/>
     </g>
@@ -125,12 +125,12 @@
       <circle cx="238" cy="112" r="2.2" fill="#777c85"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="80,112 105,112 150.6,112" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="80,112 150.6,112" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="156,112 150,114.25 150,109.75" fill="#777c85" stroke="#777c85" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="80" cy="112" r="2.2" fill="#777c85"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="289,112 340,112 359.6,112" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="289,112 359.6,112" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="365,112 359,114.25 359,109.75" fill="#777c85" stroke="#777c85" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="289" cy="112" r="2.2" fill="#777c85"/>
     </g>
@@ -322,8 +322,8 @@
     </g>
   </g>
   <g class="tg-labels">
-    <rect x="136.1" y="182.9" width="14.8" height="39.1" rx="2" fill="#0d1117"/>
-    <text x="143.5" y="205.6" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" transform="rotate(-90 143.5 202.45)" text-anchor="middle" fill="#94989e">8×16×16</text>
+    <rect x="136.1" y="185.9" width="14.8" height="39.1" rx="2" fill="#0d1117"/>
+    <text x="143.5" y="208.6" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" transform="rotate(-90 143.5 205.45)" text-anchor="middle" fill="#94989e">8×16×16</text>
     <rect x="136.1" y="305.94" width="14.8" height="34.06" rx="2" fill="#0d1117"/>
     <text x="143.5" y="326.12" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" transform="rotate(-90 143.5 322.97)" text-anchor="middle" fill="#94989e">16×8×8</text>
     <rect x="136.1" y="535.94" width="14.8" height="34.06" rx="2" fill="#0d1117"/>
@@ -348,10 +348,10 @@
     <text x="301.5" y="323.6" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" transform="rotate(-90 301.5 320.45)" text-anchor="middle" fill="#94989e">8×16×16</text>
     <rect x="243.1" y="65.86" width="14.8" height="44.14" rx="2" fill="#0d1117"/>
     <text x="250.5" y="91.08" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" transform="rotate(-90 250.5 87.93)" text-anchor="middle" fill="#94989e">16×16×16</text>
-    <rect x="85.1" y="70.9" width="14.8" height="39.1" rx="2" fill="#0d1117"/>
-    <text x="92.5" y="93.6" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" transform="rotate(-90 92.5 90.45)" text-anchor="middle" fill="#94989e">3×32×32</text>
-    <rect x="307.1" y="70.9" width="14.8" height="39.1" rx="2" fill="#0d1117"/>
-    <text x="314.5" y="93.6" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" transform="rotate(-90 314.5 90.45)" text-anchor="middle" fill="#94989e">3×32×32</text>
+    <rect x="110.6" y="70.9" width="14.8" height="39.1" rx="2" fill="#0d1117"/>
+    <text x="118" y="93.6" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" transform="rotate(-90 118 90.45)" text-anchor="middle" fill="#94989e">3×32×32</text>
+    <rect x="319.6" y="70.9" width="14.8" height="39.1" rx="2" fill="#0d1117"/>
+    <text x="327" y="93.6" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" transform="rotate(-90 327 90.45)" text-anchor="middle" fill="#94989e">3×32×32</text>
     <text x="54" y="1163.5" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#ccced2">Input / output</text>
     <text x="54" y="1187.5" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#ccced2">Convolution</text>
     <text x="54" y="1211.5" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#ccced2">Normalisation</text>

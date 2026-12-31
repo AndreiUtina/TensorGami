@@ -59,7 +59,7 @@
       <circle cx="98" cy="172" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="145.5,468 145.5,478 145.5,494.6" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="145.5,468 145.5,494.6" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="145.5,500 143.25,494 147.75,494" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="145.5" cy="468" r="2.2" fill="#6a707a"/>
     </g>
@@ -214,10 +214,10 @@
     <text x="124.07" y="135.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#5b616b">16×32×32</text>
     <rect x="149.5" y="613.1" width="24.16" height="14.8" rx="2" fill="#ffffff"/>
     <text x="161.58" y="623.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#5b616b">4096</text>
-    <rect x="102" y="58.1" width="39.1" height="14.8" rx="2" fill="#ffffff"/>
-    <text x="121.55" y="68.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#5b616b">3×32×32</text>
-    <rect x="149.5" y="546.1" width="44.14" height="14.8" rx="2" fill="#ffffff"/>
-    <text x="171.57" y="556.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#5b616b">16×16×16</text>
+    <rect x="102" y="44.1" width="39.1" height="14.8" rx="2" fill="#ffffff"/>
+    <text x="121.55" y="54.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#5b616b">3×32×32</text>
+    <rect x="149.5" y="532.1" width="44.14" height="14.8" rx="2" fill="#ffffff"/>
+    <text x="171.57" y="542.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#5b616b">16×16×16</text>
     <rect x="149.5" y="671.1" width="14.08" height="14.8" rx="2" fill="#ffffff"/>
     <text x="156.54" y="681.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#5b616b">10</text>
     <text x="54" y="754.5" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#374151">Input / output</text>

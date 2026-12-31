@@ -7,11 +7,16 @@ frames never overlap other boxes. Inside a block:
    to their first consumer);
 2. **ports**: an edge entering the block at a node that is not in its first rank (e.g. a
    residual skip into the block's ``+``) enters through a port on the border; likewise for an
-   edge leaving from inside (a U-Net skip). Ports get their own lanes;
-3. **lanes**: edges spanning several ranks get dummy slots, so they route *around* boxes;
+   edge leaving from inside (a U-Net skip). Once a border has one, every tensor crossing it does;
+3. **lanes**: a tensor passing several ranks gets a slot in each, so it runs *around* the boxes;
 4. **order** within each rank by barycentre sweeps (fewer crossings), ties by execution order;
 5. **cross coordinates** aligning each box with the boxes that feed it (straight chains);
-6. **flow coordinates**, with gaps wide enough for the tensor-shape labels.
+6. **tracks**: in the gap between two ranks, and between two rows of a wrapped block, a line of
+   its own for every tensor that turns there (:mod:`tensorgami.layout.tracks`);
+7. **flow coordinates**, with gaps wide enough for the tracks and the tensor shapes.
+
+Once all wires are drawn, each shape gets its place beside its wire
+(:mod:`tensorgami.layout.label_places`).
 
 Everything is computed in (flow, cross) coordinates; ``direction`` maps them to (x, y).
 Deterministic: ties are always broken by execution order.
@@ -21,18 +26,39 @@ from __future__ import annotations
 
 import dataclasses
 import math
-from collections import defaultdict
-from collections.abc import Sequence
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from itertools import pairwise
 
-from tensorgami.ir import MODELS, ROOT, TRAINS, VOLUME, Graph, Group
+from tensorgami.ir import MODELS, ROOT, VOLUME, Graph, Group
 from tensorgami.ir import Node as GraphNode
 from tensorgami.layout.base import Direction, LayoutOptions
+from tensorgami.layout.label_places import (
+    Label,
+    LabelStyle,
+    Surroundings,
+    place_labels,
+    stretches,
+)
 from tensorgami.layout.labels import GENERIC_CONTAINERS, Labeler, NodeText
+from tensorgami.layout.tracks import (
+    ABOVE,
+    BACK,
+    BELOW,
+    TRACK,
+    UP,
+    Channel,
+    Courses,
+    Step,
+    Turn,
+    assign,
+)
+from tensorgami.layout.training import LANE, training_arrows
 from tensorgami.layout.volume import volume_geometry, volume_label
+from tensorgami.render.groups import caption_boxes
 from tensorgami.render.legend import add_legend, build_legend
 from tensorgami.render.text import HeuristicTextMeasurer, TextMeasurer
-from tensorgami.scene import Box, Edge, Node, Note, Point, Scene, Side, TextAnchor
+from tensorgami.scene import Box, Edge, Node, Note, Point, Scene, Side, TextAnchor, shifted
 from tensorgami.scene import Group as SceneGroup
 from tensorgami.style import Shape, TextLayout, TextRole, Theme
 from tensorgami.vocabulary import EdgeKind, OpCategory
@@ -40,13 +66,16 @@ from tensorgami.vocabulary import EdgeKind, OpCategory
 GRID = 8.0
 DUMMY_CROSS = 6.0
 PORT_GAP = 20.0
-WRAP_GUTTER = 16.0  # beside rows wrapped inside a frame: where wires turn into the next row
+TURN = 14.0  # beside a row: from its last box to the first wire that turns into the next one
+BORDER = 12.0  # between the wires beside the rows and the edge of the figure or frame
+FAR = 1e5  # beyond everything
 
 #: group type → layout of such a group as one block (e.g. the unrolled view's time × layer
 #: grid); registered by the modules that define them, framed only if the class says so
 BLOCK_LAYOUTS: dict[str, type] = {}
 
 FC = tuple[float, float]  # (flow, cross)
+Tensor = tuple[str, int]  # the node it comes from, and which of its outputs it is
 
 
 def _ceil(value: float, step: float = GRID) -> float:
@@ -153,6 +182,10 @@ class _Run:
         self.boxes = theme.boxes
         self.text = theme.boxes.text(vertical=not self.lr)  # the arrangement in this flow
         self.exec = {n.id: i for i, n in enumerate(graph.nodes)}
+        #: tensors drawn on one line with another → that one (the first of them)
+        self.joined = self._same_ends()
+        self.outputs = Counter(node for node, _ in set(self.joined.values()))
+        self.exits: dict[int, float] = {}  # edge → how far from the middle of its side it leaves
         self.texts: dict[str, NodeText] = {n.id: labeler.describe(n) for n in graph.nodes}
         for n in graph.nodes:  # a tensor volume is named, and shows its shape below
             if VOLUME in n.params:
@@ -169,6 +202,18 @@ class _Run:
         self.side_inputs = self._side_inputs()
         for index in self.side_inputs:  # its wire runs between two frames: no room for a label
             self.labels.pop(index, None)
+
+    def _same_ends(self) -> dict[Tensor, Tensor]:
+        """Several outputs of one node that all go to the same places run on one line."""
+        ends: dict[Tensor, set] = defaultdict(set)
+        for e in self.g.edges:
+            if e.source != e.target:
+                ends[e.source, e.source_port].add((e.target, e.kind))
+        first: dict[tuple, Tensor] = {}
+        return {
+            tensor: first.setdefault((tensor[0], frozenset(ends[tensor])), tensor)
+            for tensor in sorted(ends)
+        }
 
     def _side_inputs(self) -> set[int]:
         """Edges into a module *partway along it* from a branch independent of the module's
@@ -248,6 +293,33 @@ class _Run:
         return self.text
 
     def _node_size(self, node_id: str) -> tuple[float, float]:
+        w, h = self._text_size(node_id)
+        places = TRACK * (self.outputs[node_id] - 1) + 12  # for its outputs, side by side
+        return (w, max(h, places)) if self.lr else (max(w, places), h)
+
+    def side_by_side(
+        self, node_id: str, side: str, count: int, main: int, *, fixed: bool = False
+    ) -> list[float]:
+        """Places for several wires on one side of a box, as distances from its middle: there
+        the ``main`` one, the others on lines of their own beside it. Where this side is too
+        short for that, they stand evenly around the middle (unless the main one is ``fixed``
+        there), and closer together."""
+        if self._shape(node_id) is Shape.CIRCLE:
+            reach = 5.0  # further out its outline curves away
+        elif VOLUME in self.g.node(node_id).params:
+            width, height, *_ = self._volume_geometry(node_id)
+            reach = height / 2 - 3 if side.startswith("flow") else width / 2
+        else:
+            along, across = self.node_fc(node_id)
+            reach = (across if side.startswith("flow") else along) / 2 - 6
+        middle: float = main
+        if not fixed and TRACK * max(main, count - 1 - main) > reach:
+            middle = (count - 1) / 2
+        furthest = max(middle, count - 1 - middle)
+        apart = min(TRACK, reach / furthest) if furthest else 0.0
+        return [apart * (i - middle) for i in range(count)]
+
+    def _text_size(self, node_id: str) -> tuple[float, float]:
         node = self.g.node(node_id)
         text = self.texts[node_id]
         shape = self._shape(node_id)
@@ -343,19 +415,23 @@ class _Run:
         return (pad, 0.0) if self.lr else (0.0, pad)  # (cross before, cross after)
 
     def _edge_labels(self) -> dict[int, str]:
-        labels, seen = {}, set()
+        """The shape of each tensor on the first edge that takes it on (of tensors on one line,
+        all their shapes)."""
+        first: dict[Tensor, int] = {}
+        texts: dict[Tensor, dict[str, None]] = defaultdict(dict)
         for i, e in enumerate(self.g.edges):
-            key = (e.source, e.source_port)
-            if key in seen or e.source == e.target:
-                continue
-            text = self.labeler.edge_label(self.g, e)
-            if text:
-                labels[i] = text
-                seen.add(key)
-        return labels
+            if e.source != e.target and (text := self.labeler.edge_label(self.g, e)):
+                first.setdefault(self.tensor(i), i)
+                texts[self.tensor(i)][text] = None
+        return {first[tensor]: ", ".join(shapes) for tensor, shapes in texts.items()}
 
     def label_width(self, text: str) -> float:
         return self.measurer.width(text, self.theme.font(TextRole.ANNOTATION))
+
+    def tensor(self, index: int) -> Tensor:
+        """The tensor an edge carries (the first of them, where several share one line)."""
+        e = self.g.edges[index]
+        return self.joined.get((e.source, e.source_port), (e.source, e.source_port))
 
     def node_fc(self, node_id: str) -> FC:
         return self.fc(*self.sizes[node_id])
@@ -506,179 +582,57 @@ class _Run:
             )
 
         edges = [self._route_edge(r, boxes, m) for r in block.routes]
-        for node_id, indices in self.loops.items():
-            edges += self._loop_edges(indices, boxes[node_id])
+        loops = [
+            edge
+            for n, indices in self.loops.items()
+            for edge in self._loop_edges(indices, boxes[n])
+        ]
         scene_nodes = self._place_notes(scene_nodes, edges)
 
         notes = []
         for (f, c), text in block.notes:
             x, y = self.xy(f, c)
             notes.append(Note(Point(m + x, m + y), text, TextAnchor.MIDDLE, TextRole.LABEL))
-        training = self._training_arrows(boxes, frames, bottom=m + height)
-        edges += training
-        height += 16 + 10 * self.under_lanes if self.under_lanes else 0
-        scene = Scene(width + 2 * m, height + 2 * m, title=self.g.name)
-        scene.add(*frames, *scene_nodes, *edges, *notes)
+        wires = [s for e in (*edges, *loops) for s in stretches(self._path(e, boxes))]
+        font = self.theme.font(TextRole.ANNOTATION)
+        training = training_arrows(self.g, boxes, frames, wires, m + height, font, self.measurer)
+        if training:  # some run underneath
+            height = max(height, max(p.y for e in training for p in e.via) + LANE - m)
+        beside = [p.x for e in training for p in e.via]  # they may run past the figure's sides
+        before = max(BORDER - min(beside, default=BORDER), 0.0)
+        width = before + max(width + 2 * m, max(beside, default=0.0) + BORDER)
+        page = Box(-before, 0.0, width, height + 2 * m)
+        around = self._surroundings(page, boxes, frames, notes)
+        carried = [self.tensor(r.edge) for r in block.routes]
+        for edge, tensor in zip(edges, carried, strict=True):
+            around.add_wire(self._path(edge, boxes), tensor)
+        for k, edge in enumerate((*loops, *training)):
+            around.add_wire(self._path(edge, boxes), k if edge in loops else edge.source)
+        names = {  # from the arrow head backwards
+            k: Label(
+                e.label,
+                self._path(e, boxes)[::-1],
+                self.label_width(e.label),
+                e.source,
+                e.label_at,
+            )
+            for k, e in enumerate(training)
+            if e.label
+        }
+        training = self._write(names, training, LabelStyle(font.size, False, self.lr), around)
+        shapes = {
+            k: Label(text, self._path(edges[k], boxes), self.label_width(text), carried[k])
+            for k, r in enumerate(block.routes)
+            if (text := self.labels.get(r.edge))
+        }
+        style = LabelStyle(font.size, self.upright_labels, self.lr)
+        edges = self._write(shapes, edges, style, around)
+        scene = Scene(page.w, page.h, title=self.g.name)
+        items = (*frames, *scene_nodes, *edges, *loops, *training, *notes)
+        scene.add(*(shifted(item, before, 0.0) for item in items) if before else items)
         if self.opts.legend:
             self._add_legend(scene, m + height + 20)
         return scene
-
-    def _training_arrows(self, boxes: dict[str, Box], frames: list, bottom: float) -> list[Edge]:
-        """A loss's dashed arrows to the models or modules it trains (``params[TRAINS]``).
-
-        Into the model right beside the loss (the nearest thing on its left), *over the top*:
-        out of the loss's side, up past what stands above it, along above the frame and down
-        into it — a short counterclockwise loop (GAN loss → discriminator). Into any other,
-        *underneath*: down to a lane under the figure, along it and up into the frame through
-        a clear column (or, if every column is blocked, up a gutter on the left and in from
-        the side)."""
-        frame_of = {f.id: f.box for f in frames}
-        losses_per: dict[str, int] = defaultdict(int)
-        for node in self.g.nodes:
-            for gid in node.params.get(TRAINS, ()):
-                losses_per[gid] += 1
-        font = self.theme.font(TextRole.ANNOTATION)
-        arrows: list[Edge] = []
-        lanes = overs = 0
-        for node in self.g.nodes:
-            for gid in node.params.get(TRAINS, ()):
-                target = frame_of.get(gid) or self._bounds(gid, boxes)
-                if target is None:
-                    continue
-                source = boxes[node.id]
-                others = [f.box for f in frames if f.id != gid and not self._inside(gid, f.id)]
-                obstacles = [b for b in [*boxes.values(), *others] if b is not source]
-                width = self.measurer.width(node.label, font)
-                named = losses_per[gid] > 1  # which loss is which, where several meet
-                label = node.label if named else ""
-
-                lane = bottom + 16 + 10 * lanes
-                taken = [a.target.x for a in arrows if isinstance(a.target, Point)]
-                x = self._clear_column(target, lane, obstacles, taken)
-                if x is not None:
-                    via = (Point(source.cx, lane), Point(x, lane))
-                    end = Point(x, target.bottom)
-                    label_at = Point(x + 6 + width / 2, target.bottom + font.size + 4)
-                else:
-                    every = [*boxes.values(), *frame_of.values()]
-                    gutter = max(min(b.x for b in every) - 12 - 6 * lanes, 4.0)
-                    via = (Point(source.cx, lane), Point(gutter, lane), Point(gutter, target.cy))
-                    end = Point(target.x, target.cy)
-                    label_at = Point(target.x - 6 - width / 2, target.cy - font.size)
-                over = self._over_the_top(node.id, source, target, obstacles, overs, label, font)
-                if over is not None:  # the model right beside the loss: a short loop back
-                    arrows.append(over)
-                    overs += 1
-                else:
-                    arrows.append(
-                        Edge(
-                            node.id,
-                            end,
-                            EdgeKind.TRAINING,
-                            Side.BOTTOM,
-                            via=via,
-                            label=label,
-                            label_at=label_at if named else None,
-                        )
-                    )
-                    lanes += 1
-        self.under_lanes = lanes
-        return self._spread_labels(arrows, font.size)
-
-    def _over_the_top(
-        self, loss: str, source: Box, target: Box, obstacles: list[Box], k: int, label, font
-    ) -> Edge | None:
-        """Out of the loss's right side, up past everything above it, left above the target
-        and down into its top — or ``None`` unless the target is the nearest thing on the
-        loss's left (no other model or box in between) and the way is clear."""
-        if source.x < target.right:
-            return None
-        if any(b.x >= target.right - 1 and b.right <= source.x + 1 for b in obstacles):
-            return None  # it would jump over another model: the route underneath reads better
-        out = source.right + 14 + 8 * k
-        enter = target.right - 24 - 10 * k
-        spanned = [b for b in obstacles if b.right > enter - 12 and b.x < out + 12]
-        top = min([target.y, *(b.y for b in spanned if b.bottom > target.y - 1)]) - 14 - 8 * k
-        if top < 8:
-            return None
-        legs = [
-            (Point(out, source.cy), Point(out, top)),
-            (Point(out, top), Point(enter, top)),
-            (Point(enter, top), Point(enter, target.y)),
-        ]
-        for a, b in legs:
-            if any(_crosses(a, b, box) for box in obstacles):
-                return None
-        via = (Point(out, source.cy), Point(out, top), Point(enter, top))
-        at = (
-            Point(enter + 6 + self.measurer.width(label, font) / 2, top - font.size)
-            if label
-            else None
-        )
-        return Edge(
-            loss,
-            Point(enter, target.y),
-            EdgeKind.TRAINING,
-            Side.RIGHT,
-            via=via,
-            label=label,
-            label_at=at,
-        )
-
-    def _spread_labels(self, arrows: list[Edge], size: float) -> list[Edge]:
-        """Labels of arrows rising into the same box side by side: the leftmost labelled on
-        its left, the others on their right, each a line lower, so no two overlap."""
-        by_end: dict[float, list[int]] = defaultdict(list)
-        for i, a in enumerate(arrows):
-            if a.label and isinstance(a.target, Point):
-                by_end[round(a.target.y, 1)].append(i)
-        spread = list(arrows)
-        for indices in by_end.values():
-            indices.sort(key=lambda i: arrows[i].target.x)
-            font = self.theme.font(TextRole.ANNOTATION)
-            for k, i in enumerate(indices):
-                a = arrows[i]
-                width = self.measurer.width(a.label, font)
-                dx = -(6 + width / 2) if k == 0 and len(indices) > 1 else 6 + width / 2
-                at = Point(a.target.x + dx, a.target.y + size + 4 + (size + 4) * max(k - 1, 0))
-                spread[i] = dataclasses.replace(a, label_at=at)
-        return spread
-
-    def _bounds(self, gid: str, boxes: dict[str, Box]) -> Box | None:
-        """The box around a group's nodes (a group without a frame)."""
-        under = [boxes[n.id] for n in self.g.nodes_under(gid) if n.id in boxes]
-        if not under:
-            return None
-        left, top = min(b.x for b in under), min(b.y for b in under)
-        return Box(
-            left, top, max(b.right for b in under) - left, max(b.bottom for b in under) - top
-        )
-
-    def _inside(self, gid: str, other: str) -> bool:
-        """``other`` contains ``gid`` (an enclosing frame is no obstacle)."""
-        return other in {a.id for a in self.g.ancestors(gid)}
-
-    @staticmethod
-    def _clear_column(
-        target: Box, lane: float, obstacles: list[Box], taken: Sequence[float] = ()
-    ) -> float | None:
-        """An x under ``target``, nearest its middle, from which a line down to the lane
-        touches no obstacle and no other training arrow."""
-
-        def clear(x: float) -> bool:
-            if any(abs(x - other) < 10 for other in taken):
-                return False
-            return not any(
-                b.x - 12 < x < b.right + 12 and b.bottom > target.bottom + 0.5 and b.y < lane
-                for b in obstacles
-            )
-
-        steps = int((target.w / 2 - 12) // 8)
-        for k in range(steps + 1):
-            for x in (target.cx - 8 * k, target.cx + 8 * k):
-                if clear(x):
-                    return x
-        return None
 
     def _place_notes(self, nodes: list[Node], edges: list[Edge]) -> list[Node]:
         """A merge circle's note goes on a side no wire uses: above or below a tall box,
@@ -718,25 +672,16 @@ class _Run:
 
     def _route_edge(self, route: _Route, boxes: dict[str, Box], m: float) -> Edge:
         e = self.g.edges[route.edge]
-        via = _simplify([Point(m + x, m + y) for x, y in (self.xy(f, c) for f, c in route.points)])
-        exit_side, entry_side = self._sides(route.exit), self._sides(route.entry)
-        label = self.labels.get(route.edge, "")
-        label_at, upright = None, False
-        if label:
-            start = boxes[e.source].anchor(exit_side)
-            end = boxes[e.target].anchor(entry_side)
-            label_at, upright = self._label_position([start, *via, end], label)
-        return Edge(
+        edge = Edge(
             e.source,
             e.target,
             EdgeKind(e.kind),
-            exit_side,
-            entry_side,
-            tuple(via),
-            label,
-            label_at,
-            label_upright=upright,
+            self._sides(route.exit),
+            self._sides(route.entry),
+            tuple(Point(m + x, m + y) for x, y in (self.xy(f, c) for f, c in route.points)),
+            exit_at=self.exits.get(route.edge, 0.0),
         )
+        return dataclasses.replace(edge, via=tuple(_simplify(self._path(edge, boxes))[1:-1]))
 
     @property
     def upright_labels(self) -> bool:
@@ -744,29 +689,59 @@ class _Run:
         too, so a gap between two boxes needs one line of text, not a whole label."""
         return self.lr and self.text is TextLayout.ROTATED
 
-    def _label_position(self, path: list[Point], label: str) -> tuple[Point, bool]:
-        """Where the label's centre goes, and whether it stands upright."""
-        font = self.theme.font(TextRole.ANNOTATION)
-        width = self.label_width(label)
-        segments = list(zip(path, path[1:], strict=False))
-        if self.lr and all(abs(a.x - b.x) < 0.5 for a, b in segments):  # a vertical wire
-            a, b = max(segments, key=lambda s: abs(s[1].y - s[0].y))
-            return Point(a.x + 6 + width / 2, (a.y + b.y) / 2), False  # level, beside it
-        if self.lr:
-            along = font.size if self.upright_labels else width  # the label's extent along x
-            flat = [(a, b) for a, b in segments if abs(a.y - b.y) < 0.5] or segments
-            fitting = [s for s in flat if abs(s[1].x - s[0].x) >= along + 8]
-            a, b = (fitting or sorted(flat, key=lambda s: -abs(s[1].x - s[0].x)))[0]
-            if self.upright_labels:  # standing on the line, reading upwards
-                return Point((a.x + b.x) / 2, a.y - 4 - width / 2), True
-            return Point((a.x + b.x) / 2, a.y - font.size / 2 - 4), False
-        if all(abs(a.y - b.y) < 0.5 for a, b in segments):  # a level wire across the flow
-            a, b = max(segments, key=lambda s: abs(s[1].x - s[0].x))
-            return Point((a.x + b.x) / 2, a.y - font.size / 2 - 4), False  # above it
-        upright = [(a, b) for a, b in segments if abs(a.x - b.x) < 0.5] or segments
-        fitting = [s for s in upright if abs(s[1].y - s[0].y) >= font.size + 8]
-        a, b = (fitting or sorted(upright, key=lambda s: -abs(s[1].y - s[0].y)))[0]
-        return Point(a.x + 6 + width / 2, (a.y + b.y) / 2), False
+    def _surroundings(
+        self, page: Box, boxes: dict[str, Box], frames: list[SceneGroup], notes: list[Note]
+    ) -> Surroundings:
+        """All that a text beside a wire must not cover."""
+        around = Surroundings(page)
+        around.add(*(Box.centered(note.at.x, note.at.y, 16, 12) for note in notes))
+        for frame in frames:
+            around.add(*caption_boxes(frame, self.theme, self.measurer))
+            around.add_frame(frame.box)
+        for node_id, box in boxes.items():
+            around.add(box)
+            if VOLUME in self.g.node(node_id).params:
+                around.add(*self._beside_face(node_id, box))
+        return around
+
+    @staticmethod
+    def _write(
+        labels: dict[int, Label], edges: list[Edge], style: LabelStyle, around: Surroundings
+    ) -> list[Edge]:
+        """The edges with their labels (by position), each where there is room for it."""
+        written = list(edges)
+        places = place_labels(list(labels.values()), style, around)
+        for (k, label), spot in zip(labels.items(), places, strict=True):
+            if spot is not None:
+                at, upright = spot
+                written[k] = dataclasses.replace(
+                    edges[k], label=label.text, label_at=at, label_upright=upright
+                )
+        return written
+
+    def _path(self, edge: Edge, boxes: dict[str, Box]) -> list[Point]:
+        """The corners of a routed edge, from box to box."""
+        start, end = edge.source, edge.target
+        if isinstance(start, str):
+            start = boxes[start].anchor(edge.exit, edge.exit_at)
+        if isinstance(end, str):
+            end = boxes[end].anchor(edge.entry)
+        return [start, *edge.via, end]
+
+    def _beside_face(self, node_id: str, face: Box) -> tuple[Box, Box]:
+        """What belongs to a volume besides its front face: the face at its back, and the name
+        and shape written below."""
+        above, below = (extent - face.h / 2 for extent in self.volume_extent(node_id))
+        _, _, _, dx = self._volume_geometry(node_id)
+        text, category = self.texts[node_id], self.g.node(node_id).category
+        width = max(
+            self.measurer.width(text.label, self.theme.node_font(category)),
+            self.measurer.width(text.detail, self.theme.font(TextRole.DETAIL)),
+        )
+        return (
+            Box(face.x + dx, face.y - above, face.w, face.h),
+            Box(face.cx - width / 2, face.bottom + 6, width, below - 6),
+        )
 
     def _loop_edges(self, indices: list[int], box: Box) -> list[Edge]:
         edges = []
@@ -798,15 +773,6 @@ class _Run:
         scene.width = max(scene.width, legend.box.right + m)
         scene.height = legend.box.bottom + m
         add_legend(scene, self.theme, Point(m, top), columns, text=self.text)
-
-
-def _crosses(a: Point, b: Point, box: Box, pad: float = 2.0) -> bool:
-    """An axis-aligned segment passes through ``box`` (grown by ``pad``)."""
-    if abs(a.x - b.x) < 0.5:
-        low, high = sorted((a.y, b.y))
-        return box.x - pad < a.x < box.right + pad and low < box.bottom + pad and high > box.y - pad
-    low, high = sorted((a.x, b.x))
-    return box.y - pad < a.y < box.bottom + pad and low < box.right + pad and high > box.x - pad
 
 
 def _simplify(points: list[Point]) -> list[Point]:
@@ -885,13 +851,28 @@ def _best_cuts(
     return sorted(breaks)
 
 
+@dataclass
+class _Net:
+    """One tensor among the items of a level: the item (or port) it comes from, the edges that
+    take it to others, and its lane past the ranks in between: one, however many they are."""
+
+    source: str
+    ends: list[tuple[int, str]] = field(default_factory=list)  # (edge, item)
+    lane: dict[int, str] = field(default_factory=dict)  # rank → its slot there
+
+
 class _Level:
-    """Layout of the items directly inside one group."""
+    """Layout of the items directly inside one group.
+
+    Every edge takes its course through channels, where each tensor has a track of its own
+    (:mod:`tensorgami.layout.tracks`): the gap after a rank, ``("gap", rank)`` (after the last
+    one of a row, the gutter beside it), the gutter before a row, ``("start", row)``, the space
+    below a row, ``("row", row)``, and the way past whole rows, ``("past", 0)``."""
 
     def __init__(self, run: _Run, group_id: str, items: dict[str, _Item]) -> None:
         self.run, self.gid, self.items = run, group_id, items
         self.forward: list[tuple[int, str, str]] = []  # (edge, source item, target item)
-        self.back: list[tuple[int, str, str]] = []
+        self.back: list[tuple[int, str, str]] = []  # feedback, such as the state of a loop
         self.entering: list[tuple[int, str]] = []  # (edge, target item): source is outside
         self.leaving: list[tuple[int, str]] = []  # (edge, source item): target is outside
         for i, e in enumerate(run.g.edges):
@@ -904,6 +885,7 @@ class _Level:
                 self.leaving.append((i, a))
             elif a is not None and a != b:
                 (self.forward if items[a].order < items[b].order else self.back).append((i, a, b))
+        self.fed_back = {i for i, _, _ in self.back}
 
     # ------------------------------------------------------------------ pipeline
 
@@ -914,19 +896,28 @@ class _Level:
         self._add_ports()
         self._add_lanes()
         self._order()
+        self._spread_exits()
+        self._add_side_channels()
         self._place_cross()
+        self._take_rows([sorted(self.ranks)])
         rows = self._rows()
-        self._place_flow(rows)
-        return self._compose(rows)
+        if len(rows) > 1:
+            self._take_rows(rows)
+        self._place_flow()
+        self._place_rows()
+        return self._compose()
 
-    def _side(self, index: int) -> bool:
-        return index in self.run.side_inputs
+    def _side(self, index: int, item_key: str) -> bool:
+        """Does the edge enter this item from the side? (Where it only leaves a module, to a
+        port, it is a wire like any other.)"""
+        side = index in self.run.side_inputs and index not in self.fed_back
+        return side and not self.items[item_key].dummy
 
     def _rank(self) -> None:
         preds: dict[str, dict[str, int]] = defaultdict(dict)  # item → predecessor → min. step
         succs = defaultdict(set)
         for index, a, b in self.forward:
-            step = 0 if self._side(index) else 1  # fed from the side: beside its source
+            step = 0 if self._side(index, b) else 1  # fed from the side: beside its source
             preds[b][a] = max(preds[b].get(a, 0), step)
             succs[a].add(b)
         ordered = sorted(self.items.values(), key=lambda it: it.order)
@@ -940,39 +931,30 @@ class _Level:
 
     def _add_ports(self) -> None:
         """A border port for each outside tensor that reaches *past* the first rank (or for
-        each inside tensor leaving from *before* the last rank)."""
+        each inside tensor leaving from *before* the last rank). Once a border has one, every
+        tensor crossing it gets one, so no two cross it at the same height."""
         self.port_of: dict[int, str] = {}  # edge → port item key
         last = max(it.rank for it in self.items.values())
-        entering: dict[tuple[str, int], list[tuple[int, str]]] = defaultdict(list)
+        entering: dict[Tensor, list[tuple[int, str]]] = defaultdict(list)
         for index, b in self.entering:
-            if self._side(index):
-                continue
-            e = self.run.g.edges[index]
-            entering[(e.source, e.source_port)].append((index, b))
-        needs_in = {k: v for k, v in entering.items() if any(self.items[b].rank > 0 for _, b in v)}
-        leaving: dict[tuple[str, int], list[tuple[int, str]]] = defaultdict(list)
+            if not self._side(index, b):
+                entering[self.run.tensor(index)].append((index, b))
+        leaving: dict[Tensor, list[tuple[int, str]]] = defaultdict(list)
         for index, a in self.leaving:
-            e = self.run.g.edges[index]
-            leaving[(e.source, e.source_port)].append((index, a))
-        needs_out = {
-            k: v for k, v in leaving.items() if any(self.items[a].rank < last for _, a in v)
-        }
-        if needs_in:
+            leaving[self.run.tensor(index)].append((index, a))
+        if any(self.items[b].rank > 0 for edges in entering.values() for _, b in edges):
             for it in self.items.values():
                 it.rank += 1
             last += 1
-        for n, edges in enumerate(needs_in.values()):
-            key = f"pi:{n}"
-            self.items[key] = _Item(key, -1 + n * 1e-3, 0.0, DUMMY_CROSS, dummy=True, port=True)
-            for index, _ in edges:
-                self.port_of[index] = key
-        for n, edges in enumerate(needs_out.values()):
-            key = f"po:{n}"
-            self.items[key] = _Item(
-                key, 1e9 + n, 0.0, DUMMY_CROSS, dummy=True, port=True, rank=last + 1
-            )
-            for index, _ in edges:
-                self.port_of[index] = key
+            for n, edges in enumerate(entering.values()):
+                self._add_port(f"pi:{n}", -1 + n * 1e-3, 0, edges)
+        if any(self.items[a].rank < last for edges in leaving.values() for _, a in edges):
+            for n, edges in enumerate(leaving.values()):
+                self._add_port(f"po:{n}", 1e9 + n, last + 1, edges)
+
+    def _add_port(self, key: str, order: float, rank: int, edges: list[tuple[int, str]]) -> None:
+        self.items[key] = _Item(key, order, 0.0, DUMMY_CROSS, dummy=True, port=True, rank=rank)
+        self.port_of |= dict.fromkeys((index for index, _ in edges), key)
 
     def _pairs(self) -> list[tuple[int, str, str]]:
         """Every link routed at this level: internal edges and port connections."""
@@ -982,36 +964,45 @@ class _Level:
         return pairs
 
     def _add_lanes(self) -> None:
-        self.lanes: dict[tuple[str, str], list[str]] = {}
-        for _, a, b in self._pairs():
-            if (a, b) in self.lanes:
-                continue
-            ra, rb = self.items[a].rank, self.items[b].rank
-            keys = []
-            for r in range(ra + 1, rb):
-                key = f"d:{a}>{b}:{r}"
+        self.nets: dict[Tensor, _Net] = {}
+        for index, a, b in self._pairs():
+            self.nets.setdefault(self.run.tensor(index), _Net(a)).ends.append((index, b))
+        for (node, port), net in self.nets.items():
+            source = self.items[net.source]
+            far = max((b for _, b in net.ends), key=lambda b: self.items[b].rank)
+            for r in range(source.rank + 1, self.items[far].rank):
+                key = net.lane[r] = f"d:{net.source}>{far}:{node}:{port}:{r}"
                 self.items[key] = _Item(
-                    key, self.items[a].order + 0.5, 0.0, DUMMY_CROSS, dummy=True, rank=r
+                    key, source.order + 0.5, 0.0, DUMMY_CROSS, dummy=True, rank=r
                 )
-                keys.append(key)
-            self.lanes[(a, b)] = keys
+
+    def _wire(self, index: int) -> tuple:
+        """What has a line of its own: a tensor, and, apart from it, the same fed back."""
+        tensor = self.run.tensor(index)
+        return (*tensor, "back") if index in self.fed_back else tensor
+
+    def _path(self, index: int, a: str, b: str) -> list[str]:
+        """The items an edge passes from ``a`` to ``b``, one per rank."""
+        lane = self.nets[self.run.tensor(index)].lane
+        return [a, *(lane[r] for r in range(self.items[a].rank + 1, self.items[b].rank)), b]
 
     def _order(self) -> None:
         ranks: dict[int, list[str]] = defaultdict(list)
         for it in sorted(self.items.values(), key=lambda it: (it.order, it.key)):
             ranks[it.rank].append(it.key)
-        up, down = defaultdict(list), defaultdict(list)
-        for (a, b), lanes in self.lanes.items():
-            path = [a, *lanes, b]
-            for x, y in zip(path, path[1:], strict=False):
-                up[y].append(x)
-                down[x].append(y)
+        # item → its neighbours → where on them the wires end (0: at the top, 1: the bottom)
+        up: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+        down: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+        for index, a, b in self._pairs():
+            for x, y in pairwise(self._path(index, a, b)):
+                up[y][x].append(self._offset(x, index, "out") / self.items[x].cross_size)
+                down[x][y].append(self._offset(y, index, "in") / self.items[y].cross_size)
         # the source of a side input stands before the module it feeds (on the side its
         # wire enters), in every sweep, so the ranks around follow that order
         beside = [
             (a, b)
             for index, a, b in self.forward
-            if self._side(index) and self.items[a].rank == self.items[b].rank
+            if self._side(index, b) and self.items[a].rank == self.items[b].rank
         ]
 
         def keep_beside(keys: list[str]) -> None:
@@ -1031,15 +1022,113 @@ class _Level:
             for r in sequence:
                 keys = ranks[r]
 
-                def centre(k: str, nb=neighbours) -> float:
-                    linked = nb[k]
-                    return sum(pos[x] for x in linked) / len(linked) if linked else pos[k]
+                def place(k: str, nb=neighbours) -> tuple[float, float]:
+                    """The middle of its neighbours, then of its places on them: two inputs of
+                    one module stand in the order in which it takes them."""
+                    if not (linked := nb.get(k)):
+                        return pos[k], 0.0
+                    ends = [sum(places) / len(places) for places in linked.values()]
+                    return sum(pos[x] for x in linked) / len(linked), sum(ends) / len(ends)
 
-                keys.sort(key=lambda k: (centre(k), pos[k]))
+                keys.sort(key=lambda k: (*place(k), pos[k]))
                 keep_beside(keys)
                 for i, k in enumerate(keys):
                     pos[k] = i
         self.ranks = ranks
+        self.rank_size = {r: max(self.items[k].flow_size for k in ranks[r]) for r in levels}
+
+    def _spread_exits(self) -> None:
+        """Several tensors leave one box side by side, in the order of the places they go to;
+        the first output stays in the middle, on the line of the box (if there is room)."""
+        run, items = self.run, self.items
+        place = {k: i for keys in self.ranks.values() for i, k in enumerate(keys)}
+        links = [
+            (index, a, "flow_end", place[self._path(index, a, b)[1]])
+            for index, a, b in self._pairs()
+        ]
+        links += [
+            (index, a, "flow_end", place[a])
+            for index, a in self.leaving
+            if index not in self.port_of
+        ]
+        links += [  # what is fed back: the furthest leaves last
+            (index, a, self._back_sides(a, b)[0], len(items) - items[b].rank)
+            for index, a, b in self.back
+        ]
+        outputs: dict[tuple[str, str], dict] = defaultdict(lambda: defaultdict(list))
+        for index, a, side, to in links:
+            if items[a].node:
+                outputs[a, side][self._wire(index)].append(to)
+        entered = {b for _, a, b in self.back if self._back_sides(a, b)[1] == "cross_after"}
+        exits: dict[tuple, float] = {}
+        for (a, side), to in outputs.items():
+            order = sorted(to, key=lambda t: (len(t), min(to[t]), sum(to[t]) / len(to[t]), t[1]))
+            main = order.index(min(order, key=lambda t: (len(t), t[1])))
+            if taken := side == "cross_after" and a in entered:  # there it comes from the right
+                main = len(order)
+            count = len(order) + taken
+            places = run.side_by_side(items[a].node, side, count, main, fixed=taken)
+            exits |= {(side, wire): at for wire, at in zip(order, places, strict=False)}
+        run.exits |= {
+            index: exits[side, self._wire(index)] for index, a, side, _ in links if items[a].node
+        }
+
+    # ------------------------------------------------------------------ side inputs
+
+    def _indent(self, item_key: str) -> float:
+        """How far into its rank an item starts: centred, unless it is one of two parallel
+        stacks, which start level."""
+        it = self.items[item_key]
+        return 0.0 if item_key in self.beside else (self.rank_size[it.rank] - it.flow_size) / 2
+
+    def _side_entry(self, item_key: str, edge: int) -> float:
+        """How far along an item a side input enters it: at the middle of a node, or where its
+        path goes on inside a module."""
+        it = self.items[item_key]
+        if it.node is not None:
+            return it.inner[0] + self.run.node_fc(it.node)[0] / 2
+        return it.inner[0] + it.block.in_paths[edge][0][0]
+
+    def _clear_above(self, item_key: str, edge: int) -> bool:
+        """Can a side input come down to an item without touching what stands above it?"""
+        keys = self.ranks[self.items[item_key].rank]
+        at = self._indent(item_key) + self._side_entry(item_key, edge)
+        return not any(
+            self._indent(k) - TRACK < at < self._indent(k) + self.items[k].flow_size + TRACK
+            for k in keys[: keys.index(item_key)]
+            if not self.items[k].dummy
+        )
+
+    def _add_side_channels(self) -> None:
+        """A side input that cannot come straight down runs to its target just above it, each
+        tensor on a track of its own (the first is the upper one)."""
+        turns: dict[str, dict[Tensor, tuple[set, set]]] = defaultdict(dict)
+        for index, a, b in self._side_links():
+            if a is None and self._clear_above(b, index):
+                continue
+            beside = a is not None and self.items[a].rank == self.items[b].rank
+            after, reach = turns[b].setdefault(self.run.tensor(index), (set(), set()))
+            after.add(self._side_entry(b, index))
+            reach.add(FAR if beside else -FAR)  # from the gap after its rank, or before it
+        self.side_channels = {
+            b: assign({t: Turn((), *(tuple(sorted(s)) for s in ends)) for t, ends in of.items()})
+            for b, of in turns.items()
+        }
+
+    def _side_links(self) -> list[tuple[int, str | None, str]]:
+        """The side inputs of this level (source ``None``: one from outside)."""
+        inside = [(i, a, b) for i, a, b in self.forward if self._side(i, b)]
+        return inside + [(i, None, b) for i, b in self.entering if self._side(i, b)]
+
+    def _room_above(self, item_key: str) -> float:
+        """What the side inputs above an item need beyond the usual gap."""
+        channels = self.side_channels.get(item_key)
+        return channels.width if channels else 0.0
+
+    def _top(self, item_key: str) -> float:
+        """The upper edge of an item, side inputs above it included."""
+        room = self._room_above(item_key) + self.run.opts.node_gap / 2
+        return self.items[item_key].cross - (room if item_key in self.side_channels else 0.0)
 
     # ------------------------------------------------------------------ cross axis
 
@@ -1049,22 +1138,21 @@ class _Level:
         it = self.items[item_key]
         if it.dummy:
             return it.cross_size / 2
-        e = self.run.g.edges[edge]
         if it.node is not None:
-            node_cross = self.run.node_fc(it.node)[1]
-            return it.inner[1] + node_cross / 2
+            exit_at = self.run.exits.get(edge, 0.0) if side == "out" else 0.0
+            return it.inner[1] + self.run.node_fc(it.node)[1] / 2 + exit_at
         paths = it.block.out_paths if side == "out" else it.block.in_paths
-        point = paths[edge][-1] if side == "out" else paths[edge][0]
-        return it.inner[1] + point[1] if edge in paths else it.cross_size / 2 + 0 * e.source_port
+        if edge not in paths:
+            return it.cross_size / 2
+        return it.inner[1] + paths[edge][-1 if side == "out" else 0][1]
 
     def _constraints(self) -> tuple[dict, dict]:
         """For each item: (neighbour, own offset, neighbour offset) along every link."""
         ups, downs = defaultdict(list), defaultdict(list)
         for index, a, b in self._pairs():
-            if self._side(index):
+            if self._side(index, b):
                 continue
-            path = [a, *self.lanes[(a, b)], b]
-            for x, y in zip(path, path[1:], strict=False):
+            for x, y in pairwise(self._path(index, a, b)):
                 off_x = self._offset(x, index, "out")
                 off_y = self._offset(y, index, "in")
                 ups[y].append((x, off_y, off_x))
@@ -1084,7 +1172,7 @@ class _Level:
                 if links:
                     wanted = sum(self.items[n].cross + n_off - own for n, own, n_off in links)
                     wanted /= len(links)
-                spacing = gap / 2 if it.dummy else gap
+                spacing = gap / 2 if it.dummy else gap + self._room_above(k)
                 if prev_end is None:
                     top = wanted if wanted is not None else 0.0
                 else:
@@ -1096,42 +1184,23 @@ class _Level:
         for second in (False, True):
             for r in sorted(self.ranks):
                 place(self.ranks[r], use_successors=second)
-        low = min(it.cross for it in self.items.values())
+        low = min(self._top(k) for k in self.items)
         for it in self.items.values():
             it.cross -= low
 
-    # ------------------------------------------------------------------ flow axis
+    def _exit_cross(self, item_key: str, edge: int) -> float:
+        return self.items[item_key].cross + self._offset(item_key, edge, "out")
 
-    def _gap(self, r: int) -> float:
-        run = self.run
-        keys = self.ranks.get(r, [])
-        nxt = self.ranks.get(r + 1, [])
-        if (
-            keys
-            and all(self.items[k].port for k in keys)
-            or (nxt and all(self.items[k].port for k in nxt))
-        ):
-            return PORT_GAP
-        gap = run.opts.rank_gap
-        for index, a, b in self._pairs():
-            label = run.labels.get(index)
-            if not label or self.items[a].rank != r:
-                continue
-            straight = (
-                self.items[b].rank == r + 1
-                and abs(
-                    (self.items[a].cross + self._offset(a, index, "out"))
-                    - (self.items[b].cross + self._offset(b, index, "in"))
-                )
-                < 0.5
-            )
-            if run.lr:
-                font_size = run.theme.font(TextRole.ANNOTATION).size
-                need = (font_size if run.upright_labels else run.label_width(label)) + 16
-                gap = max(gap, need if straight else 2 * need)  # bent: on one half of the gap
-            else:
-                gap = max(gap, run.theme.font(TextRole.ANNOTATION).size + 18)
-        return gap
+    def _entry_cross(self, item_key: str, edge: int) -> float:
+        """The height at which an edge comes to an item; a side input runs just above it."""
+        it = self.items[item_key]
+        if self._side(edge, item_key):
+            channels = self.side_channels[item_key]
+            lower = channels.width - TRACK * channels.of[self.run.tensor(edge)]
+            return it.cross - self.run.opts.node_gap / 2 - lower
+        return it.cross + self._offset(item_key, edge, "in")
+
+    # ------------------------------------------------------------------ rows
 
     def _rows(self) -> list[list[int]]:
         """Split the level into balanced rows when it is longer than its room (``wrap_width``
@@ -1143,28 +1212,22 @@ class _Level:
         residual block, with its skip alongside, stays whole), and no row may be left nearly
         empty (e.g. a lone output)."""
         levels = sorted(self.ranks)
-        run = self.run
-        width = run.room(self.gid)
+        width = self.run.room(self.gid)
         nested = self.gid != ROOT
-        if width is None or len(levels) < 2 or (nested and self.back):
+        if width is None or len(levels) < 2:
             return [levels]
         if nested:  # wrapped inside a frame, the rows get a gutter on both sides
-            width -= 2 * WRAP_GUTTER
-        sizes = {r: max(self.items[k].flow_size for k in self.ranks[r]) for r in levels}
-        ends, flow = {}, 0.0
-        for i, r in enumerate(levels):
-            flow += sizes[r]
-            ends[r] = flow
-            flow += self._gap(r) if i < len(levels) - 1 else 0
-        total = flow
+            width -= 2 * self._gutter()
+        gaps = {r: self._gap(r) for r in levels}
+        total = sum(self.rank_size.values()) + sum(gaps[r] for r in levels[:-1])
         if total <= width:
             return [levels]
         crossing = dict.fromkeys(levels, 0)
-        for a, b in self.lanes:
+        for a, b in dict.fromkeys((a, b) for _, a, b in self._pairs()):
             for r in range(self.items[a].rank, self.items[b].rank):
                 crossing[r] += 1
         cuts = [r for r in levels[:-1] if crossing[r] == 1]
-        chosen = _best_cuts(levels, cuts, sizes, {r: self._gap(r) for r in levels}, width)
+        chosen = _best_cuts(levels, cuts, self.rank_size, gaps, width)
         rows, current = [], []
         for r in levels:
             current.append(r)
@@ -1194,74 +1257,244 @@ class _Level:
                 merged.append(row)
         return merged
 
-    def _place_flow(self, rows: list[list[int]]) -> None:
-        self.rank_span: dict[int, tuple[float, float]] = {}
-        self.gaps: dict[int, float] = {}
-        self.row_of: dict[int, int] = {}
-        self.row_bounds: list[tuple[float, float]] = []  # cross extent of each row
-        # wrapped inside a frame: room on both sides for the wires turning into the next row
-        # (at the top level the figure's margin gives it)
-        self.gutter = WRAP_GUTTER if len(rows) > 1 and self.gid != ROOT else 0.0
-        cross_offset = 0.0
-        for row_index, row in enumerate(rows):
-            flow = self.gutter
-            for i, r in enumerate(row):
-                size = max(self.items[k].flow_size for k in self.ranks[r])
-                self.rank_span[r] = (flow, flow + size)
-                self.row_of[r] = row_index
-                for k in self.ranks[r]:
-                    it = self.items[k]
-                    centred = k not in self.beside
-                    it.flow = flow + ((size - it.flow_size) / 2 if centred else 0.0)
-                gap = self._gap(r)
-                self.gaps[r] = gap
-                flow += size + (gap if i < len(row) - 1 else 0)
-            keys = [k for r in row for k in self.ranks[r]]
-            low = min(self.items[k].cross for k in keys)
-            for k in keys:
-                self.items[k].cross += cross_offset - low
-            high = max(self.items[k].cross + self.items[k].cross_size for k in keys)
-            self.row_bounds.append((cross_offset, high))
-            cross_offset = high + self._row_gap(rows, row_index)
-        if len(rows) > 1:
-            self._centre_rows(rows)
+    # ------------------------------------------------------------------ courses
 
-    def _row_gap(self, rows: list[list[int]], index: int) -> float:
-        """Space before the next row. Between columns (top → bottom) the wire into the next
-        column runs up the middle of the gap with its shape beside it: room for that label."""
-        gap = self.run.opts.row_gap
-        if self.run.lr or index + 1 >= len(rows):
-            return gap
-        here, there = set(rows[index]), set(rows[index + 1])
-        for edge, a, b in self.forward:
-            label = self.run.labels.get(edge)
-            if label and self.items[a].rank in here and self.items[b].rank in there:
-                gap = max(gap, 2 * (self.run.label_width(label) + 10))
+    def _take_rows(self, rows: list[list[int]]) -> None:
+        """Set the rows, and with them the course of every edge and the tracks of every gap
+        along the rows (those between the rows depend on where these end up)."""
+        self.rows = rows
+        self.row_of = {r: k for k, row in enumerate(rows) for r in row}
+        self.bounds = [self._bounds(row) for row in rows]
+        self.lead: dict[int, float] = {}  # from a rank to the first track after it, at least
+        self.courses = Courses(self._wire)
+        self._set_courses()
+        self.courses.turn_in_gaps(self._beyond)
+
+    def _bounds(self, row: list[int]) -> tuple[float, float]:
+        """The cross extent of a row."""
+        keys = [k for r in row for k in self.ranks[r]]
+        ends = (self.items[k].cross + self.items[k].cross_size for k in keys)
+        return min(self._top(k) for k in keys), max(ends)
+
+    def _beyond(self, channel: Channel) -> tuple[float, float]:
+        """The heights at which a wire in a gap has left its row, above and below."""
+        name, at = channel
+        if name == "past":
+            return -FAR, FAR
+        low, high = self.bounds[self.row_of[at] if name == "gap" else at]
+        return low - TRACK, high + TRACK
+
+    def _set_courses(self) -> None:
+        """The courses of all edges between the items as these stand now."""
+        links = [*self._pairs(), *(link for link in self._side_links() if link[1] is None)]
+        self.courses.steps = {index: self._course(index, a, b) for index, a, b in links}
+        self.courses.steps |= {index: self._back_course(index, a, b) for index, a, b in self.back}
+
+    def _course(self, index: int, a: str | None, b: str) -> list[Step]:
+        """The course of an edge from ``a`` (``None``: a side input, from the border above) to
+        ``b``. Along its row it goes from lane to lane. Into another row: down the gap after
+        ``a``, along the space between the rows, and down the gap before ``b``."""
+        target = self.items[b]
+        row = self.row_of[target.rank]
+        steps: list[Step] = []
+        if a is None:
+            if row > 0:  # beside the rows above, beyond the wires that turn into the next one
+                steps = [Step(("past", 0), ABOVE, BELOW), Step(("row", row - 1))]
+        else:
+            source, height = self.items[a], self._exit_cross(a, index)
+            here = self.row_of[source.rank]
+            if here == row:
+                if source.rank == target.rank:  # from beside it: out, and back above it
+                    end = self._entry_cross(b, index)
+                    return [Step(("gap", source.rank), height, end, BACK)]
+                for r, k in enumerate(self._path(index, a, b)[1:], source.rank):
+                    end = self._entry_cross(k, index)
+                    steps.append(Step(("gap", r), height, end))
+                    height = end
+                return steps
+            steps = [Step(("gap", source.rank), height, BELOW), Step(("row", here))]
+            for k in range(here + 1, row):  # round the rows in between
+                steps += [Step(("start", k), ABOVE, BELOW), Step(("row", k))]
+        if self._side(index, b) and self._clear_above(b, index):  # straight down to it
+            if steps:
+                steps[-1] = dataclasses.replace(steps[-1], end=self._side_level(b, index))
+            return steps
+        return [*steps, Step(self._gap_before(b), ABOVE, self._entry_cross(b, index))]
+
+    def _gap_before(self, item_key: str) -> Channel:
+        rank = self.items[item_key].rank
+        row = self.row_of[rank]
+        return ("start", row) if rank == self.rows[row][0] else ("gap", rank - 1)
+
+    def _back_sides(self, a: str, b: str) -> tuple[str, str]:
+        """The sides by which feedback leaves and enters: below, unless a box stands there."""
+        if self.items[a].rank < self.items[b].rank:  # drawn earlier than what it goes back to
+            return "flow_end", "flow_start"
+
+        def open_below(key: str) -> bool:
+            keys = self.ranks[self.items[key].rank]
+            below = keys[keys.index(key) + 1 :]
+            return self.items[key].node is not None and all(self.items[k].dummy for k in below)
+
+        return (
+            "cross_after" if open_below(a) else "flow_end",
+            "cross_after" if open_below(b) else "flow_start",
+        )
+
+    def _back_course(self, index: int, a: str, b: str) -> list[Step]:
+        """The course of an edge back to an earlier item: along the space below its row, and
+        up the gutter where its target is in a row above."""
+        source, target = self.items[a], self.items[b]
+        here, there = self.row_of[source.rank], self.row_of[target.rank]
+        if here < there:
+            return self._course(index, a, b)
+        (exit_side, entry_side), start, end = self._back_sides(a, b), None, None
+        steps, last = [], []
+        if exit_side == "flow_end":
+            steps = [Step(("gap", source.rank), self._exit_cross(a, index), BELOW)]
+        else:
+            start = source.flow + source.flow_size / 2 + self.run.exits.get(index, 0.0)
+        if entry_side == "flow_start":
+            last = [Step(self._gap_before(b), BELOW, self._entry_cross(b, index))]
+        else:
+            end = target.flow + target.flow_size / 2
+        steps.append(Step(("row", here), start, None, BACK))
+        for k in range(here, there, -1):
+            steps += [Step(("start", k), BELOW, ABOVE), Step(("row", k - 1), None, None, UP)]
+        steps[-1] = dataclasses.replace(steps[-1], end=end)
+        return steps + last
+
+    def _way(self, index: int, b: str) -> list[FC]:
+        """The corners of an edge on its course to ``b``."""
+        points, steps = self.courses.corners(index), self.courses.steps[index]
+        if self._side(index, b) and steps and steps[-1].channel[0] != "row":
+            points.append((self._side_level(b, index), self._entry_cross(b, index)))
+        return points
+
+    def _side_level(self, b: str, index: int) -> float:
+        """Where along the flow a side input enters ``b``."""
+        return self.items[b].flow + self._side_entry(b, index)
+
+    # ------------------------------------------------------------------ flow axis
+
+    def _gutter(self) -> float:
+        """Beside wrapped rows, for the wires turning into the next one: with the margin or
+        the frame's padding around it, they stay clear of the border."""
+        opts = self.run.opts
+        around = opts.margin if self.gid == ROOT else opts.group_padding
+        return max(TURN + BORDER - around, 0.0)
+
+    def _gap(self, r: int) -> float:
+        """The gap after rank ``r``: room for the shapes written there and for its tracks."""
+        run, tracks = self.run, self.courses.tracks("gap", r)
+        arrow = run.theme.metrics.arrow_length + 4
+        self.lead[r] = arrow
+        for keys in (self.ranks.get(r), self.ranks.get(r + 1)):
+            if keys and all(self.items[k].port for k in keys):
+                return PORT_GAP + tracks.width
+        gap = run.opts.rank_gap
+        size = run.theme.font(TextRole.ANNOTATION).size
+        for index, a, b in self._pairs():
+            label = run.labels.get(index)
+            if not label or self.items[a].rank != r:
+                continue
+            start = self._exit_cross(a, index)
+            straight = (
+                self.items[b].rank == r + 1 and abs(start - self._entry_cross(b, index)) < 0.5
+            )
+            if run.lr:
+                need = (size if run.upright_labels else run.label_width(label)) + 16
+                gap = max(gap, need if straight else 2 * need)  # bent: on one half of the gap
+                beside = (start - size - 6, start)
+            else:
+                need = size + 8
+                gap = max(gap, size + 18)
+                beside = (start, start + run.label_width(label) + 6)
+            if not straight:  # on the way to its track, or before all that cross it
+                need -= TRACK * tracks.of.get(self.run.tensor(index), 0)
+            if not straight or tracks.crossed(*beside):
+                self.lead[r] = max(self.lead[r], need)
+        if tracks.count > 1:
+            gap = max(gap, self.lead[r] + tracks.width + arrow)
         return gap
 
-    def _centre_rows(self, rows: list[list[int]]) -> None:
-        """A row shorter than the longest is centred under it: the wire from the row before
-        comes back to the middle, and the white space is shared on both sides."""
-        spans = []
-        for row in rows:
-            keys = [k for r in row for k in self.ranks[r]]
-            spans.append(max(self.items[k].flow + self.items[k].flow_size for k in keys))
-        longest = max(spans)
-        for row, end in zip(rows, spans, strict=True):
-            shift = (longest - end) / 2
-            if shift < 0.5:
-                continue
+    def _place_flow(self) -> None:
+        """The ranks of each row one after the other; a row shorter than the longest is centred
+        under it, so the wire from the row before comes back to the middle and the white space
+        is shared on both sides."""
+        tracks, first = self.courses.tracks, self.courses.first
+        starts = [tracks("start", k) for k in range(len(self.rows))]
+        before = max((self._gutter() + t.width for t in starts if t.count), default=0.0)
+        self.rank_span: dict[int, tuple[float, float]] = {}
+        gaps: dict[int, float] = {}
+        ends = []
+        for row in self.rows:
+            flow = before
+            for r in row:
+                self.rank_span[r], gaps[r] = (flow, flow + self.rank_size[r]), self._gap(r)
+                flow = self.rank_span[r][1] + gaps[r]
+            ends.append(self.rank_span[row[-1]][1])
+        longest = max(ends)
+        for n, (row, end) in enumerate(zip(self.rows, ends, strict=True)):
+            shift = (longest - end) / 2 if longest - end >= 1 else 0.0
             for r in row:
                 start, stop = self.rank_span[r]
                 self.rank_span[r] = (start + shift, stop + shift)
                 for k in self.ranks[r]:
-                    self.items[k].flow += shift
+                    self.items[k].flow = start + shift + self._indent(k)
+                lead = (gaps[r] - tracks("gap", r).width) / 2
+                if tracks("gap", r).count > 1:
+                    lead = max(lead, self.lead[r])
+                first["gap", r] = stop + shift + (TURN if r == row[-1] else lead)
+            first["start", n] = self.rank_span[row[0]][0] - TURN - starts[n].width
+        # beside the rows: the wires turning into the next one, then those going past
+        turning = [tracks("gap", row[-1]) for row in self.rows]
+        outer = max((t.width + TRACK for t in turning if t.count), default=0.0)
+        first["past", 0] = longest + TURN + outer
+        if past := tracks("past", 0).count:
+            outer += TRACK * past
+        self.length = longest + (self._gutter() + outer - TRACK if outer else 0.0)
+
+    # ------------------------------------------------------------------ rows, one below another
+
+    def _place_rows(self) -> None:
+        """Each row below the one before, with a track in between for every tensor that goes
+        on there."""
+        courses, cross = self.courses, 0.0
+        self._set_courses()  # with the places along the flow
+        courses.turn_in_rows()
+        for k, row in enumerate(self.rows):
+            low, high = self.bounds[k]
+            shift = cross - low
+            for r in row:
+                courses.move(("gap", r), shift)
+                for key in self.ranks[r]:
+                    self.items[key].cross += shift
+            courses.move(("start", k), shift)
+            width = courses.tracks("row", k).width
+            gap = self._row_gap(k) + max(width - TRACK, 0.0)
+            if k + 1 == len(self.rows):  # only feedback runs below the last row
+                gap = BORDER + width + BORDER if courses.tracks("row", k).count else 0.0
+            courses.first["row", k] = high + shift + (gap - width) / 2
+            cross = high + shift + gap
+        self.cross = cross
+        self._set_courses()  # with the heights, too
+
+    def _row_gap(self, k: int) -> float:
+        """Space after a row. Between columns (top → bottom) the wire into the next column runs
+        up the middle of the gap with its shape beside it: room for that label."""
+        gap = self.run.opts.row_gap
+        for index, a, b in () if self.run.lr else self.forward:
+            label = self.run.labels.get(index)
+            if label and self.row_of[self.items[a].rank] == k < self.row_of[self.items[b].rank]:
+                gap = max(gap, 2 * (self.run.label_width(label) + 10))
+        return gap
 
     # ------------------------------------------------------------------ result
 
-    def _compose(self, rows: list[list[int]]) -> _Block:
+    def _compose(self) -> _Block:
         run = self.run
-        block = _Block(0.0, 0.0)
+        block = _Block(self.length, self.cross)
         child_in: dict[int, list[FC]] = {}
         child_out: dict[int, list[FC]] = {}
         for it in self.items.values():
@@ -1277,141 +1510,36 @@ class _Level:
             group_id = it.key[2:]
             if run.framed(run.g.group(group_id)):
                 block.frames[group_id] = (it.flow, it.cross, it.flow_size, it.cross_size)
-        block.flow = max(it.flow + it.flow_size for it in self.items.values()) + self.gutter
-        block.cross = max(it.cross + it.cross_size for it in self.items.values())
 
-        for index, a, b in self.forward:
-            start = self._exit_cross(a, index)
-            if self._side(index):  # beside its source: along the gap before it, in from the side
-                points = (
-                    child_out.get(index, [])
-                    + self._side_route(a, b, index, start, child_in)
-                    + child_in.get(index, [])
-                )
-                exit_side = block.sides.get(index, (None, None))[0]
-                block.routes.append(_Route(index, points, exit_side or "flow_end", "cross_before"))
-                continue
-            end = self._entry_cross(b, index)
-            if self.row_of.get(self.items[a].rank) != self.row_of.get(self.items[b].rank):
-                middle = self._wrap(a, b, index, start, end, block, child_out, child_in)
-            else:
-                middle = self._lanes(a, b, start, end)
-            points = child_out.get(index, []) + middle + child_in.get(index, [])
-            exit_side, entry_side = block.sides.get(index, (None, None))
+        for index, a, b in [*self.forward, *self.back]:
+            points = child_out.get(index, []) + self._way(index, b) + child_in.get(index, [])
+            exit_side, entry_side = ("flow_end", "flow_start")
+            if index in self.fed_back:
+                exit_side, entry_side = self._back_sides(a, b)
+            elif self._side(index, b):
+                entry_side = "cross_before"
+            inner = block.sides.get(index, (None, None))
             block.routes.append(
-                _Route(index, points, exit_side or "flow_end", entry_side or "flow_start")
+                _Route(index, points, inner[0] or exit_side, inner[1] or entry_side)
             )
 
         for index, b in self.entering:
-            if self._side(index):  # in through the side border, level with its target
-                level = self._side_level(b, index, child_in)
-                block.in_paths[index] = [(level, 0.0)] + child_in.get(index, [])
-                if index not in child_in:
-                    block.sides[index] = (block.sides.get(index, (None, None))[0], "cross_before")
-                continue
             if index in self.port_of:
                 port = self.items[self.port_of[index]]
-                cross = port.cross + port.cross_size / 2
-                head = [(port.flow, cross)] + self._lanes(
-                    port.key, b, cross, self._entry_cross(b, index)
-                )
+                head = [(port.flow, port.cross + port.cross_size / 2), *self._way(index, b)]
+            elif self._side(index, b):  # in through the side border
+                way = self._way(index, b)
+                head = [(way[0][0] if way else self._side_level(b, index), 0.0), *way]
+                if index not in child_in:
+                    block.sides[index] = (block.sides.get(index, (None, None))[0], "cross_before")
             else:
                 head = [(0.0, self._entry_cross(b, index))]
             block.in_paths[index] = head + child_in.get(index, [])
         for index, a in self.leaving:
             if index in self.port_of:
                 port = self.items[self.port_of[index]]
-                cross = port.cross + port.cross_size / 2
-                tail = self._lanes(a, port.key, self._exit_cross(a, index), cross)
-                tail.append((port.flow, cross))
+                tail = [*self._way(index, port.key), (port.flow, port.cross + port.cross_size / 2)]
             else:
                 tail = [(block.flow, self._exit_cross(a, index))]
             block.out_paths[index] = child_out.get(index, []) + tail
-
-        lane = block.cross + 12
-        for k, (index, _, _) in enumerate(self.back):
-            e = run.g.edges[index]
-            src, tgt = block.nodes[e.source], block.nodes[e.target]
-            sf = src[0] + run.node_fc(e.source)[0] / 2
-            tf = tgt[0] + run.node_fc(e.target)[0] / 2
-            y = lane + 10 * k
-            block.routes.append(_Route(index, [(sf, y), (tf, y)], "cross_after", "cross_after"))
-        if self.back:
-            block.cross = lane + 10 * len(self.back)
         return block
-
-    def _side_level(self, item_key: str, edge: int, child_in: dict) -> float:
-        """Where along the flow a side input reaches ``item_key``: level with its target
-        (a node's middle, or the side entry of the module holding it)."""
-        it = self.items[item_key]
-        if edge in child_in:
-            return child_in[edge][0][0]
-        return it.flow + it.inner[0] + self.run.node_fc(it.node)[0] / 2
-
-    def _side_route(self, a: str, b: str, edge: int, start: float, child_in: dict) -> list[FC]:
-        """From ``a``'s end to ``b``'s side: just past ``a``, across into the gap before
-        ``b``, along it (forwards or back) to the level of the target, then in."""
-        source, target = self.items[a], self.items[b]
-        channel = target.cross - self.run.opts.node_gap / 2
-        if source.rank == target.rank:
-            end = self.rank_span[source.rank][1]
-            last = source.rank == max(self.rank_span)
-            past = end + (8.0 if last else self.gaps[source.rank] / 2)
-            points = [(past, start), (past, channel)]
-        else:
-            points = self._lanes(a, b, start, channel)
-        points.append((self._side_level(b, edge, child_in), channel))
-        return points
-
-    def _exit_cross(self, item_key: str, edge: int) -> float:
-        return self.items[item_key].cross + self._offset(item_key, edge, "out")
-
-    def _entry_cross(self, item_key: str, edge: int) -> float:
-        return self.items[item_key].cross + self._offset(item_key, edge, "in")
-
-    def _lanes(self, a: str, b: str, start: float, end: float) -> list[FC]:
-        """Orthogonal points from item ``a`` to item ``b`` through the lane slots between
-        them; bends sit in the middle of the gaps between ranks."""
-        points: list[FC] = []
-        current = start
-        lanes = self.lanes.get((a, b), [])
-        for step, r in enumerate(range(self.items[a].rank, self.items[b].rank)):
-            elbow = self.rank_span[r][1] + self.gaps[r] / 2
-            if step < len(lanes):
-                slot = self.items[lanes[step]]
-                nxt = slot.cross + slot.cross_size / 2
-            else:
-                nxt = end
-            if abs(nxt - current) >= 0.5:
-                points += [(elbow, current), (elbow, nxt)]
-            current = nxt
-        return points
-
-    def _wrap(
-        self,
-        a: str,
-        b: str,
-        edge: int,
-        start: float,
-        end: float,
-        block: _Block,
-        child_out: dict,
-        child_in: dict,
-    ) -> list[FC]:
-        """Into the next row: out to the right, down between the rows, back to the left."""
-        row_a = self.row_of[self.items[a].rank]
-        middle = (self.row_bounds[row_a][1] + self.row_bounds[row_a + 1][0]) / 2
-        e = self.run.g.edges[edge]
-        source, target = self.items[a], self.items[b]
-        # turn just outside the source/target *item*: for a framed group that is outside its
-        # frame, so the bend never runs through the padding where the frame title sits
-        if edge in child_out:
-            leave = source.flow + source.flow_size
-        else:
-            leave = block.nodes[e.source][0] + self.run.node_fc(e.source)[0]
-        if edge in child_in:
-            arrive = target.flow
-        else:
-            arrive = block.nodes[e.target][0]
-        right, left = leave + 14, arrive - 14
-        return [(right, start), (right, middle), (left, middle), (left, end)]

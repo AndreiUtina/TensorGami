@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import pytest
-from layout_checks import check_scene
+from layout_checks import check_scene, overlap
 
 from tensorgami.ir import CAPTION, MODELS, TRAINS, GraphBuilder
 from tensorgami.layout import LayoutOptions, layout
+from tensorgami.render.text import HeuristicTextMeasurer
+from tensorgami.scene import Box
+from tensorgami.style import TextRole
 from tensorgami.transforms import simplify
 from tensorgami.transforms.annotate import (
     UnknownReference,
@@ -138,6 +141,52 @@ def test_arrows_from_several_losses_are_named(theme):
     assert named == {"adversarial", "l1"}  # the generator gets one from each loss
     spots = [e.label_at for e in into if e.label]
     assert len({(round(p.x), round(p.y)) for p in spots}) == len(spots)  # apart
+    below = scene.groups[0].box.bottom  # both beside their arrow heads, above the lanes
+    assert {p.y for p in spots} == {below + 10} and min(e.via[0].y for e in into) > below + 16
+
+
+def _two_critics():
+    """Two losses on one critic, which stand one below the other, and one on both models."""
+    g = gan()
+    g = add_loss(g, "gradient penalty", ["discriminator"], trains=["discriminator"])
+    return add_loss(g, "l1", ["generator", "discriminator"], trains=["generator", "discriminator"])
+
+
+@pytest.mark.parametrize("make", [gan, _two_critics])
+@pytest.mark.parametrize("level", [0, 2])
+@pytest.mark.parametrize("direction", ["LR", "TB"])
+def test_training_arrows_keep_clear_of_boxes_wires_and_names(theme, make, level, direction):
+    """Also where the straight way down from a loss is taken by another box."""
+    g = simplify(make(), level)
+    scene = layout(g, theme, LayoutOptions(direction=direction, wrap_width=None, wrap_height=None))
+    check_scene(scene, g, theme)
+    boxes = [n.box for n in scene.nodes]
+    arrows = [e for e in scene.edges if e.kind is EdgeKind.TRAINING and isinstance(e.source, str)]
+    arrows = [e for e in arrows if not e.source.startswith("legend:")]
+    assert len(arrows) == sum(len(n.params.get(TRAINS, ())) for n in g.nodes)
+    font = theme.font(TextRole.ANNOTATION)
+    for arrow in arrows:
+        if arrow.label:
+            width = HeuristicTextMeasurer().width(arrow.label, font)
+            name = Box.centered(arrow.label_at.x, arrow.label_at.y, width, font.size * 1.2)
+            assert not any(overlap(name, box, pad=1) for box in boxes), arrow.label
+
+
+def test_the_figure_grows_for_arrows_beside_it(theme):
+    """Nothing but the page's edge is free beside these boxes: the figure gets wider."""
+    b = GraphBuilder("m", root_type="M")
+    prev = b.input((1, 8))
+    for _ in range(3):
+        n = b.node("Linear", category=C.LINEAR, outputs=[(1, 8)], module="fc")
+        b.edge(prev, n)
+        prev = n
+    b.output(prev)
+    g = compose({"model": b.build()})
+    g = add_loss(g, "loss", ["model"], trains=["model"])
+    scene = layout(g, theme, LayoutOptions(direction="TB", legend=False))
+    check_scene(scene, g, theme)  # in particular: 8 px between any wire and the border
+    (arrow,) = [e for e in scene.edges if e.kind is EdgeKind.TRAINING]
+    assert all(8 <= p.x <= scene.width - 8 and p.y <= scene.height - 8 for p in arrow.via)
 
 
 def test_the_loss_loops_back_over_the_top_into_the_model_beside_it(theme):

@@ -75,7 +75,7 @@
       <circle cx="326" cy="348" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="339,84 358,84 374.6,84" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="339,84 374.6,84" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="380,84 374,86.25 374,81.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="339" cy="84" r="2.2" fill="#6a707a"/>
     </g>
@@ -85,17 +85,17 @@
       <circle cx="406" cy="84" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="80,379 102,379 134,379 134,375.4" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="80,379 134,379 134,375.4" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="134,370 136.25,376 131.75,376" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="80" cy="379" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="80,379 102,379 230,379 230,375.4" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="80,379 230,379 230,375.4" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="230,370 232.25,376 227.75,376" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="80" cy="379" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="80,379 102,379 326,379 326,375.4" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="80,379 326,379 326,375.4" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="326,370 328.25,376 323.75,376" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="80" cy="379" r="2.2" fill="#6a707a"/>
     </g>

@@ -5,7 +5,7 @@
   </g>
   <g class="tg-edges">
     <g class="tg-edge tg-edge-data">
-      <polyline points="208,150.06 224,150.06 224,78 240.6,78" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="208,150.06 227,150.06 227,78 240.6,78" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="246,78 240,80.25 240,75.75" fill="#777c85" stroke="#777c85" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="208" cy="150.06" r="2.2" fill="#777c85"/>
     </g>
@@ -15,7 +15,7 @@
       <circle cx="342" cy="91" r="2.2" fill="#777c85"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="438,150.06 454,150.06 454,78 470.6,78" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="438,150.06 457,150.06 457,78 470.6,78" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="476,78 470,80.25 470,75.75" fill="#777c85" stroke="#777c85" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="438" cy="150.06" r="2.2" fill="#777c85"/>
     </g>
@@ -25,7 +25,7 @@
       <circle cx="572" cy="91" r="2.2" fill="#777c85"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="668,150.06 684,150.06 684,78 700.6,78" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="668,150.06 687,150.06 687,78 700.6,78" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="706,78 700,80.25 700,75.75" fill="#777c85" stroke="#777c85" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="668" cy="150.06" r="2.2" fill="#777c85"/>
     </g>
@@ -35,7 +35,7 @@
       <circle cx="802" cy="91" r="2.2" fill="#777c85"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="898,150.06 914,150.06 914,107 930.6,107" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="898,150.06 917,150.06 917,107 930.6,107" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="936,107 930,109.25 930,104.75" fill="#777c85" stroke="#777c85" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="898" cy="150.06" r="2.2" fill="#777c85"/>
     </g>
@@ -55,7 +55,7 @@
       <circle cx="802" cy="163.06" r="2.2" fill="#777c85"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="936,251.12 920,251.12 920,207.06 819.4,207.06" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="936,251.12 917,251.12 917,207.06 819.4,207.06" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="814,207.06 820,204.81 820,209.31" fill="#777c85" stroke="#777c85" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="936" cy="251.12" r="2.2" fill="#777c85"/>
     </g>
@@ -75,7 +75,7 @@
       <circle cx="572" cy="163.06" r="2.2" fill="#777c85"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="706,355.22 690,355.22 690,207.06 589.4,207.06" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="706,355.22 687,355.22 687,207.06 589.4,207.06" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="584,207.06 590,204.81 590,209.31" fill="#777c85" stroke="#777c85" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="706" cy="355.22" r="2.2" fill="#777c85"/>
     </g>
@@ -95,7 +95,7 @@
       <circle cx="342" cy="163.06" r="2.2" fill="#777c85"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="476,350.18 460,350.18 460,207.06 359.4,207.06" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="476,350.18 457,350.18 457,207.06 359.4,207.06" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="354,207.06 360,204.81 360,209.31" fill="#777c85" stroke="#777c85" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="476" cy="350.18" r="2.2" fill="#777c85"/>
     </g>
@@ -115,7 +115,7 @@
       <circle cx="112" cy="163.06" r="2.2" fill="#777c85"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="246,355.22 230,355.22 230,207.06 129.4,207.06" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="246,355.22 227,355.22 227,207.06 129.4,207.06" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="124,207.06 130,204.81 130,209.31" fill="#777c85" stroke="#777c85" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="246" cy="355.22" r="2.2" fill="#777c85"/>
     </g>
@@ -125,12 +125,12 @@
       <circle cx="112" cy="219.06" r="2.2" fill="#777c85"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="112,38 112,65 112,131.66" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="112,38 112,131.66" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="112,137.06 109.75,131.06 114.25,131.06" fill="#777c85" stroke="#777c85" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="112" cy="38" r="2.2" fill="#777c85"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="112,301.2 112,368.22 112,389.82" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="112,301.2 112,389.82" fill="none" stroke="#777c85" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="112,395.22 109.75,389.22 114.25,389.22" fill="#777c85" stroke="#777c85" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="112" cy="301.2" r="2.2" fill="#777c85"/>
     </g>
@@ -322,8 +322,8 @@
     </g>
   </g>
   <g class="tg-labels">
-    <rect x="228" y="106.63" width="39.1" height="14.8" rx="2" fill="#0d1117"/>
-    <text x="247.55" y="117.18" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#94989e">8×16×16</text>
+    <rect x="231" y="106.63" width="39.1" height="14.8" rx="2" fill="#0d1117"/>
+    <text x="250.55" y="117.18" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#94989e">8×16×16</text>
     <rect x="346" y="106.63" width="34.06" height="14.8" rx="2" fill="#0d1117"/>
     <text x="363.03" y="117.18" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#94989e">16×8×8</text>
     <rect x="576" y="106.63" width="34.06" height="14.8" rx="2" fill="#0d1117"/>
@@ -348,10 +348,10 @@
     <text x="365.55" y="319.82" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#94989e">8×16×16</text>
     <rect x="116" y="239.73" width="44.14" height="14.8" rx="2" fill="#0d1117"/>
     <text x="138.07" y="250.28" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#94989e">16×16×16</text>
-    <rect x="116" y="44.1" width="39.1" height="14.8" rx="2" fill="#0d1117"/>
-    <text x="135.55" y="54.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#94989e">3×32×32</text>
-    <rect x="116" y="327.31" width="39.1" height="14.8" rx="2" fill="#0d1117"/>
-    <text x="135.55" y="337.86" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#94989e">3×32×32</text>
+    <rect x="116" y="80.13" width="39.1" height="14.8" rx="2" fill="#0d1117"/>
+    <text x="135.55" y="90.68" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#94989e">3×32×32</text>
+    <rect x="116" y="340.81" width="39.1" height="14.8" rx="2" fill="#0d1117"/>
+    <text x="135.55" y="351.36" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#94989e">3×32×32</text>
     <text x="54" y="452.72" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#ccced2">Input / output</text>
     <text x="54" y="476.72" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#ccced2">Convolution</text>
     <text x="249" y="452.72" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#ccced2">Normalisation</text>

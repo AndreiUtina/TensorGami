@@ -49,6 +49,29 @@ source, both start level, and the edge enters from the side, level with its targ
 gap between them. Edges from pure sources, from loose tensors and from upstream of the main
 input (residual skips) keep the usual rules.
 
+*Tracks (2026-12-31):* wires run along the flow at the height of the boxes they join, and turn in
+**channels**: the gap after a column, the space between two rows, the gutters beside them. In a
+channel every tensor has a **track**, a line of its own, 8 px from the next. A tensor with several
+targets is one trunk with branches; tensors that all end at one box, and nowhere else, share a
+bus. The tracks are ordered so that no two level parts run on one line, then so that few wires
+cross; where two wires change places, one of them changes tracks half-way (`layout/tracks.py`).
+
+- The layouts (layered, U, grid) only say which channels an edge passes, its *course*. They size
+  the gaps once the number of tracks is known.
+- The outputs of a box leave it side by side, and what a loop feeds back takes a course of its own.
+- Once all wires are drawn, each shape goes to the free place nearest its usual one
+  (`layout/label_places.py`). Training arrows run around the finished figure
+  (`layout/training.py`). They look for simple ways only; where there is none, an arrow may still
+  pass through a box (in 4 of 400 random systems of several models).
+
+Not chosen: a general router that searches a path for every wire. It would find those last ways,
+but wires with the same job could take different forms, and a small change of the network could
+redraw wires far away from it.
+
+`tests/layout_checks.py` states these rules. The tests check them in the gallery, in the test
+networks, and in networks made up at random (`tests/random_networks.py`), which are there for what
+nobody thought of.
+
 All engines are deterministic: ties are broken by execution order, never by hash or set
 order.
 

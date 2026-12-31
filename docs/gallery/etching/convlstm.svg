@@ -69,15 +69,15 @@
       <polygon points="795.1,39 788.1,41.75 788.1,36.25" fill="#141414" stroke="#141414" stroke-width="0.5" stroke-linejoin="round"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="80,190 112,190 184,190 184,187.3" fill="none" stroke="#141414" stroke-width="1" stroke-linejoin="round"/>
+      <polyline points="80,190 184,190 184,187.3" fill="none" stroke="#141414" stroke-width="1" stroke-linejoin="round"/>
       <polygon points="184,181 186.75,188 181.25,188" fill="#141414" stroke="#141414" stroke-width="0.5" stroke-linejoin="round"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="80,190 112,190 360,190 360,187.3" fill="none" stroke="#141414" stroke-width="1" stroke-linejoin="round"/>
+      <polyline points="80,190 360,190 360,187.3" fill="none" stroke="#141414" stroke-width="1" stroke-linejoin="round"/>
       <polygon points="360,181 362.75,188 357.25,188" fill="#141414" stroke="#141414" stroke-width="0.5" stroke-linejoin="round"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="80,190 112,190 536,190 536,187.3" fill="none" stroke="#141414" stroke-width="1" stroke-linejoin="round"/>
+      <polyline points="80,190 536,190 536,187.3" fill="none" stroke="#141414" stroke-width="1" stroke-linejoin="round"/>
       <polygon points="536,181 538.75,188 533.25,188" fill="#141414" stroke="#141414" stroke-width="0.5" stroke-linejoin="round"/>
     </g>
     <g class="tg-edge tg-edge-data">

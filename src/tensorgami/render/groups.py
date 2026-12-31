@@ -9,6 +9,23 @@ from tensorgami.style.glyphs import TextRole
 from tensorgami.style.theme import Theme
 
 
+def caption_boxes(group: Group, theme: Theme, measurer: TextMeasurer) -> list[Box]:
+    """Where a frame's title (first) and badge are written."""
+    style, box, boxes = theme.group, group.box, []
+    if group.title:
+        font = theme.font(TextRole.GROUP_TITLE)
+        inset = style.corner_radius or style.padding * 0.5  # square corners: off the edge
+        width = measurer.width(group.title, font)
+        top = box.y + style.padding * 0.5 - font.size * 0.1
+        boxes.append(Box(box.x + inset, top, width, font.size * 1.2))
+    if group.badge:  # a pill sitting on the top-right corner of the frame
+        font = theme.font(TextRole.BADGE)
+        width = measurer.width(group.badge, font) + 14
+        cx = box.right - style.corner_radius - width / 2
+        boxes.append(Box.centered(cx, box.y, width, font.size + 8))
+    return boxes
+
+
 class GroupPainter:
     def __init__(self, theme: Theme, measurer: TextMeasurer) -> None:
         self._theme, self._measurer = theme, measurer
@@ -22,35 +39,13 @@ class GroupPainter:
     def paint_labels(self, canvas: Canvas, group: Group) -> None:
         """Title and badge, painted *after* the edges on a small background patch: a wire that
         enters the frame where its title sits passes visibly under the title."""
-        style = self._theme.group
-        b = group.box
+        style, boxes = self._theme.group, caption_boxes(group, self._theme, self._measurer)
         if group.title:
-            font = self._theme.font(TextRole.GROUP_TITLE)
-            inset = style.corner_radius or style.padding * 0.5  # square corners: off the edge
-            at = Point(b.x + inset, b.y + style.padding * 0.5 + font.size / 2)
-            halo = self._theme.metrics.label_halo
-            width = self._measurer.width(group.title, font)
+            box, font = boxes[0], self._theme.font(TextRole.GROUP_TITLE)
             behind = self._theme.background if style.fill_opacity < 1 else style.fill
-            canvas.rect(
-                Box(
-                    at.x - halo,
-                    at.y - font.size * 0.6 - halo,
-                    width + 2 * halo,
-                    font.size * 1.2 + 2 * halo,
-                ),
-                Paint(behind),
-                radius=2,
-            )
-            canvas.text(at, group.title, font, TextAnchor.START)
+            canvas.rect(box.inflate(self._theme.metrics.label_halo), Paint(behind), radius=2)
+            canvas.text(Point(box.x, box.cy), group.title, font, TextAnchor.START)
         if group.badge:
-            self._badge(canvas, group)
-
-    def _badge(self, canvas: Canvas, group: Group) -> None:
-        """A pill sitting on the top-right corner of the frame."""
-        style, font = self._theme.group, self._theme.font(TextRole.BADGE)
-        width = self._measurer.width(group.badge, font) + 14
-        height = font.size + 8
-        cx = group.box.right - style.corner_radius - width / 2
-        pill = Box.centered(cx, group.box.y, width, height)
-        canvas.rect(pill, Paint(style.badge_fill, style.stroke, style.width), height / 2)
-        canvas.text(pill.center, group.badge, font)
+            pill, font = boxes[-1], self._theme.font(TextRole.BADGE)
+            canvas.rect(pill, Paint(style.badge_fill, style.stroke, style.width), pill.h / 2)
+            canvas.text(pill.center, group.badge, font)

@@ -13,6 +13,14 @@ versions).
 
 ### Changed
 
+- Every tensor has a line of its own. Between two columns or rows the wires run side by side,
+  8 px apart, and the gap widens when they need more room; only wires that end at the same box
+  join on the way there. No wire comes closer than 8 px to the edge of the figure.
+- The outputs of a box that has several (an LSTM, a split) leave it side by side.
+- Tensor shapes never cover a box, a title or another shape. Each moves along its wire to a free
+  place, off other wires and the borders of frames if possible, and is left out if there is none.
+- In a U, residual blocks keep their frames, and what every level reads (the time step of a
+  diffusion model) stands before it.
 - Only true copies fold into one frame marked ×N. Blocks whose settings differ are drawn one by
   one: a 1×1 convolution before a depthwise 3×3 one, dilations of 1, 2, 4 and 8, coupling
   layers that take turns with the halves of their input, attention over rows and then columns.
@@ -25,6 +33,11 @@ versions).
 
 ### Fixed
 
+- Wires could run through boxes where one tensor goes to many places: the time step of a
+  diffusion U-Net, the routing weights of Mixtral, the encoder's output in T5. So could the state
+  that a loop feeds back, and the arrow from a loss to what it trains.
+- DenseNet and RealNVP were drawn as a U: dense blocks and coupling layers are no longer taken for
+  its levels.
 - Networks with repeats inside repeats could stop with an error (EfficientNet, MobileNetV3).
 - A U-Net with several equal blocks per level was drawn with one of them and no count, so half
   of its layers were missing. Residual connections nested inside a repeated block (Mamba) were

@@ -109,8 +109,9 @@ def collapse(
 
     ``units`` maps a key to ``(node ids, make_node)``; ``make_node`` receives the unit's
     distinct outgoing (node, port) pairs in order and returns the summary node, whose output
-    port *k* stands for the *k*-th pair. Edges inside a unit disappear; edges crossing its
-    border are re-attached to the summary node.
+    port *k* stands for the *k*-th pair. Copies of one module number their outputs alike, also
+    if only one of them has a certain tensor read outside. Edges inside a unit disappear; edges
+    crossing its border are re-attached to the summary node.
     """
     owner: dict[str, str] = {}
     for key, (members, _) in units.items():
@@ -123,6 +124,15 @@ def collapse(
             pair = (e.source, e.source_port)
             if pair not in exits[key]:
                 exits[key].append(pair)
+    inside: dict[str, list[str]] = {key: [] for key in units}
+    for n in graph.nodes:
+        if n.id in owner:
+            inside[owner[n.id]].append(n.id)
+    for copies in _copies(graph, units):
+        if len({len(inside[key]) for key in copies}) == 1:
+            pairs = [(inside[key].index(n), port) for key in copies for n, port in exits[key]]
+            for key in copies:
+                exits[key] = [(inside[key][place], port) for place, port in dict.fromkeys(pairs)]
     summaries = {key: make(exits[key]) for key, (_, make) in units.items()}
 
     nodes: list[Node] = []
@@ -149,6 +159,25 @@ def collapse(
         target = summaries[tgt_key].id if tgt_key is not None else e.target
         edges.append(dataclasses.replace(e, source=source, source_port=port, target=target))
     return rebuild(graph, nodes=nodes, edges=edges, groups=without_groups(graph, removed_groups))
+
+
+def _copies(graph: Graph, units: Iterable[str]) -> list[list[str]]:
+    """The groups among ``units`` that are copies of each other: they stand at the same place in
+    the copies of a repeat."""
+    kind = {key: key for key in units}  # group → the first of its copies
+    for r in graph.repeats:
+        inside = [
+            [g.id for g in (graph.group(copy), *graph.descendants(copy)) if g.id in kind]
+            for copy in r.groups
+        ]
+        if len({len(groups) for groups in inside}) == 1:
+            for twins in zip(*inside, strict=True):
+                same = {kind[key] for key in twins}
+                kind |= {key: kind[twins[0]] for key, first in kind.items() if first in same}
+    copies: dict[str, list[str]] = {}
+    for key, first in kind.items():
+        copies.setdefault(first, []).append(key)
+    return [keys for keys in copies.values() if len(keys) > 1]
 
 
 def exit_shapes(graph: Graph, exits: list[tuple[str, int]]) -> tuple:

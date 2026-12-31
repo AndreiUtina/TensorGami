@@ -1,84 +1,84 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="948" height="542" viewBox="0 0 948 542" role="img">
+<svg xmlns="http://www.w3.org/2000/svg" width="968" height="542" viewBox="0 0 968 542" role="img">
   <title>AlexNet</title>
-  <rect x="0" y="0" width="948" height="542" fill="#ffffff"/>
+  <rect x="0" y="0" width="968" height="542" fill="#ffffff"/>
   <g class="tg-groups">
     <g class="tg-group" data-id="features">
-      <rect x="142" y="16" width="790" height="166" rx="3" fill="#ffffff" fill-opacity="0" stroke="#868b94" stroke-width="0.8" stroke-linejoin="round"/>
+      <rect x="152" y="16" width="790" height="166" rx="3" fill="#ffffff" fill-opacity="0" stroke="#868b94" stroke-width="0.8" stroke-linejoin="round"/>
     </g>
     <g class="tg-group" data-id="classifier">
-      <rect x="433" y="236" width="208" height="222" rx="3" fill="#ffffff" fill-opacity="0" stroke="#868b94" stroke-width="0.8" stroke-linejoin="round"/>
+      <rect x="443" y="236" width="208" height="222" rx="3" fill="#ffffff" fill-opacity="0" stroke="#868b94" stroke-width="0.8" stroke-linejoin="round"/>
     </g>
   </g>
   <g class="tg-edges">
     <g class="tg-edge tg-edge-data">
-      <polyline points="200,108 284.6,108" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
-      <polygon points="290,108 284,110.25 284,105.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
-      <circle cx="200" cy="108" r="2.2" fill="#6a707a"/>
+      <polyline points="210,108 294.6,108" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polygon points="300,108 294,110.25 294,105.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
+      <circle cx="210" cy="108" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="306,108 380.74,108" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
-      <polygon points="386.14,108 380.14,110.25 380.14,105.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
-      <circle cx="306" cy="108" r="2.2" fill="#6a707a"/>
+      <polyline points="316,108 390.74,108" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polygon points="396.14,108 390.14,110.25 390.14,105.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
+      <circle cx="316" cy="108" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="413.86,108 482.74,108" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
-      <polygon points="488.14,108 482.14,110.25 482.14,105.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
-      <circle cx="413.86" cy="108" r="2.2" fill="#6a707a"/>
+      <polyline points="423.86,108 492.74,108" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polygon points="498.14,108 492.14,110.25 492.14,105.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
+      <circle cx="423.86" cy="108" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="515.86,108 579,108" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
-      <polygon points="584.4,108 578.4,110.25 578.4,105.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
-      <circle cx="515.86" cy="108" r="2.2" fill="#6a707a"/>
+      <polyline points="525.86,108 589,108" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polygon points="594.4,108 588.4,110.25 588.4,105.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
+      <circle cx="525.86" cy="108" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="623.6,108 672.6,108" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
-      <polygon points="678,108 672,110.25 672,105.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
-      <circle cx="623.6" cy="108" r="2.2" fill="#6a707a"/>
+      <polyline points="633.6,108 682.6,108" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polygon points="688,108 682,110.25 682,105.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
+      <circle cx="633.6" cy="108" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="710,108 758.6,108" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
-      <polygon points="764,108 758,110.25 758,105.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
-      <circle cx="710" cy="108" r="2.2" fill="#6a707a"/>
+      <polyline points="720,108 768.6,108" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polygon points="774,108 768,110.25 768,105.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
+      <circle cx="720" cy="108" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="796,108 856.6,108" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
-      <polygon points="862,108 856,110.25 856,105.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
-      <circle cx="796" cy="108" r="2.2" fill="#6a707a"/>
+      <polyline points="806,108 866.6,108" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polygon points="872,108 866,110.25 866,105.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
+      <circle cx="806" cy="108" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="471,356 527.6,356" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
-      <polygon points="533,356 527,358.25 527,353.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
-      <circle cx="471" cy="356" r="2.2" fill="#6a707a"/>
+      <polyline points="481,356 537.6,356" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polygon points="543,356 537,358.25 537,353.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
+      <circle cx="481" cy="356" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="541,356 597.6,356" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
-      <polygon points="603,356 597,358.25 597,353.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
-      <circle cx="541" cy="356" r="2.2" fill="#6a707a"/>
+      <polyline points="551,356 607.6,356" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polygon points="613,356 607,358.25 607,353.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
+      <circle cx="551" cy="356" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="71,108 152,108 178.6,108" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
-      <polygon points="184,108 178,110.25 178,105.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
-      <circle cx="71" cy="108" r="2.2" fill="#6a707a"/>
+      <polyline points="81,108 188.6,108" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polygon points="194,108 188,110.25 188,105.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
+      <circle cx="81" cy="108" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="894,108 922,108 946,108 946,216 207,216 207,356 255.6,356" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
-      <polygon points="261,356 255,358.25 255,353.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
-      <circle cx="894" cy="108" r="2.2" fill="#6a707a"/>
+      <polyline points="904,108 956,108 956,216 217,216 217,356 265.6,356" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polygon points="271,356 265,358.25 265,353.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
+      <circle cx="904" cy="108" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="293,356 373.6,356" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
-      <polygon points="379,356 373,358.25 373,353.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
-      <circle cx="293" cy="356" r="2.2" fill="#6a707a"/>
+      <polyline points="303,356 383.6,356" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polygon points="389,356 383,358.25 383,353.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
+      <circle cx="303" cy="356" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="387,356 443,356 457.6,356" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
-      <polygon points="463,356 457,358.25 457,353.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
-      <circle cx="387" cy="356" r="2.2" fill="#6a707a"/>
+      <polyline points="397,356 467.6,356" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polygon points="473,356 467,358.25 467,353.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
+      <circle cx="397" cy="356" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="611,356 631,356 657.6,356" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
-      <polygon points="663,356 657,358.25 657,353.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
-      <circle cx="611" cy="356" r="2.2" fill="#6a707a"/>
+      <polyline points="621,356 667.6,356" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polygon points="673,356 667,358.25 667,353.75" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
+      <circle cx="621" cy="356" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
       <polyline points="333.6,514 358.2,514" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
@@ -88,106 +88,106 @@
   </g>
   <g class="tg-nodes">
     <g class="tg-node tg-io" data-id="n0">
-      <polygon points="71,55.62 113.91,25.57 113.91,130.34 71,160.38" fill="#cfcecb" stroke="#727780" stroke-width="0.8" stroke-linejoin="round"/>
-      <polygon points="65,55.62 107.91,25.57 113.91,25.57 71,55.62" fill="#f7f7f5" stroke="#727780" stroke-width="0.8" stroke-linejoin="round"/>
-      <rect x="65" y="55.62" width="6" height="104.77" fill="#f1f0ec" stroke="#727780" stroke-width="0.8" stroke-linejoin="round"/>
-      <text x="68" y="177.01" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">input</text>
-      <text x="68" y="193.33" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">3×224×224</text>
+      <polygon points="81,55.62 123.91,25.57 123.91,130.34 81,160.38" fill="#cfcecb" stroke="#727780" stroke-width="0.8" stroke-linejoin="round"/>
+      <polygon points="75,55.62 117.91,25.57 123.91,25.57 81,55.62" fill="#f7f7f5" stroke="#727780" stroke-width="0.8" stroke-linejoin="round"/>
+      <rect x="75" y="55.62" width="6" height="104.77" fill="#f1f0ec" stroke="#727780" stroke-width="0.8" stroke-linejoin="round"/>
+      <text x="78" y="177.01" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">input</text>
+      <text x="78" y="193.33" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">3×224×224</text>
     </g>
     <g class="tg-node tg-conv" data-id="n1">
-      <polygon points="200,82.04 221.26,67.16 221.26,119.07 200,133.96" fill="#b2c3d4" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
-      <polygon points="184,82.04 205.26,67.16 221.26,67.16 200,82.04" fill="#e5f0fa" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
-      <rect x="184" y="82.04" width="16" height="51.91" fill="#cfe3f6" fill-opacity="0.92" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
-      <text x="192" y="150.58" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">Conv 11×11</text>
-      <text x="192" y="166.91" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">64×55×55</text>
+      <polygon points="210,82.04 231.26,67.16 231.26,119.07 210,133.96" fill="#b2c3d4" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
+      <polygon points="194,82.04 215.26,67.16 231.26,67.16 210,82.04" fill="#e5f0fa" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
+      <rect x="194" y="82.04" width="16" height="51.91" fill="#cfe3f6" fill-opacity="0.92" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
+      <text x="202" y="150.58" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">Conv 11×11</text>
+      <text x="202" y="166.91" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">64×55×55</text>
     </g>
     <g class="tg-node tg-resample" data-id="n3">
-      <polygon points="306,89.81 320.9,79.38 320.9,115.76 306,126.19" fill="#accdc3" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
-      <polygon points="290,89.81 304.9,79.38 320.9,79.38 306,89.81" fill="#e1f6f0" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
-      <rect x="290" y="89.81" width="16" height="36.37" fill="#c8eee3" fill-opacity="0.92" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
-      <text x="298" y="142.81" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">MaxPool 3×3</text>
-      <text x="298" y="159.14" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">64×27×27</text>
+      <polygon points="316,89.81 330.9,79.38 330.9,115.76 316,126.19" fill="#accdc3" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
+      <polygon points="300,89.81 314.9,79.38 330.9,79.38 316,89.81" fill="#e1f6f0" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
+      <rect x="300" y="89.81" width="16" height="36.37" fill="#c8eee3" fill-opacity="0.92" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
+      <text x="308" y="142.81" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">MaxPool 3×3</text>
+      <text x="308" y="159.14" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">64×27×27</text>
     </g>
     <g class="tg-node tg-conv" data-id="n4">
-      <polygon points="413.86,89.81 428.75,79.38 428.75,115.76 413.86,126.19" fill="#b2c3d4" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
-      <polygon points="386.14,89.81 401.04,79.38 428.75,79.38 413.86,89.81" fill="#e5f0fa" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
-      <rect x="386.14" y="89.81" width="27.71" height="36.37" fill="#cfe3f6" fill-opacity="0.92" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
-      <text x="400" y="142.81" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">Conv 5×5</text>
-      <text x="400" y="159.14" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">192×27×27</text>
+      <polygon points="423.86,89.81 438.75,79.38 438.75,115.76 423.86,126.19" fill="#b2c3d4" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
+      <polygon points="396.14,89.81 411.04,79.38 438.75,79.38 423.86,89.81" fill="#e5f0fa" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
+      <rect x="396.14" y="89.81" width="27.71" height="36.37" fill="#cfe3f6" fill-opacity="0.92" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
+      <text x="410" y="142.81" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">Conv 5×5</text>
+      <text x="410" y="159.14" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">192×27×27</text>
     </g>
     <g class="tg-node tg-resample" data-id="n6">
-      <polygon points="515.86,95.38 526.19,88.14 526.19,113.38 515.86,120.62" fill="#accdc3" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
-      <polygon points="488.14,95.38 498.48,88.14 526.19,88.14 515.86,95.38" fill="#e1f6f0" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
-      <rect x="488.14" y="95.38" width="27.71" height="25.24" fill="#c8eee3" fill-opacity="0.92" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
-      <text x="502" y="137.24" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">MaxPool 3×3</text>
-      <text x="502" y="153.57" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">192×13×13</text>
+      <polygon points="525.86,95.38 536.19,88.14 536.19,113.38 525.86,120.62" fill="#accdc3" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
+      <polygon points="498.14,95.38 508.48,88.14 536.19,88.14 525.86,95.38" fill="#e1f6f0" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
+      <rect x="498.14" y="95.38" width="27.71" height="25.24" fill="#c8eee3" fill-opacity="0.92" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
+      <text x="512" y="137.24" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">MaxPool 3×3</text>
+      <text x="512" y="153.57" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">192×13×13</text>
     </g>
     <g class="tg-node tg-conv" data-id="n7">
-      <polygon points="623.6,95.38 633.93,88.14 633.93,113.38 623.6,120.62" fill="#b2c3d4" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
-      <polygon points="584.4,95.38 594.74,88.14 633.93,88.14 623.6,95.38" fill="#e5f0fa" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
-      <rect x="584.4" y="95.38" width="39.19" height="25.24" fill="#cfe3f6" fill-opacity="0.92" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
-      <text x="604" y="137.24" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">Conv 3×3</text>
-      <text x="604" y="153.57" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">384×13×13</text>
+      <polygon points="633.6,95.38 643.93,88.14 643.93,113.38 633.6,120.62" fill="#b2c3d4" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
+      <polygon points="594.4,95.38 604.74,88.14 643.93,88.14 633.6,95.38" fill="#e5f0fa" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
+      <rect x="594.4" y="95.38" width="39.19" height="25.24" fill="#cfe3f6" fill-opacity="0.92" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
+      <text x="614" y="137.24" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">Conv 3×3</text>
+      <text x="614" y="153.57" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">384×13×13</text>
     </g>
     <g class="tg-node tg-conv" data-id="n9">
-      <polygon points="710,95.38 720.34,88.14 720.34,113.38 710,120.62" fill="#b2c3d4" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
-      <polygon points="678,95.38 688.34,88.14 720.34,88.14 710,95.38" fill="#e5f0fa" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
-      <rect x="678" y="95.38" width="32" height="25.24" fill="#cfe3f6" fill-opacity="0.92" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
-      <text x="694" y="137.24" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">Conv 3×3</text>
-      <text x="694" y="153.57" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">256×13×13</text>
+      <polygon points="720,95.38 730.34,88.14 730.34,113.38 720,120.62" fill="#b2c3d4" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
+      <polygon points="688,95.38 698.34,88.14 730.34,88.14 720,95.38" fill="#e5f0fa" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
+      <rect x="688" y="95.38" width="32" height="25.24" fill="#cfe3f6" fill-opacity="0.92" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
+      <text x="704" y="137.24" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">Conv 3×3</text>
+      <text x="704" y="153.57" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">256×13×13</text>
     </g>
     <g class="tg-node tg-conv" data-id="n11">
-      <polygon points="796,95.38 806.34,88.14 806.34,113.38 796,120.62" fill="#b2c3d4" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
-      <polygon points="764,95.38 774.34,88.14 806.34,88.14 796,95.38" fill="#e5f0fa" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
-      <rect x="764" y="95.38" width="32" height="25.24" fill="#cfe3f6" fill-opacity="0.92" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
-      <text x="780" y="137.24" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">Conv 3×3</text>
-      <text x="780" y="153.57" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">256×13×13</text>
+      <polygon points="806,95.38 816.34,88.14 816.34,113.38 806,120.62" fill="#b2c3d4" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
+      <polygon points="774,95.38 784.34,88.14 816.34,88.14 806,95.38" fill="#e5f0fa" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
+      <rect x="774" y="95.38" width="32" height="25.24" fill="#cfe3f6" fill-opacity="0.92" stroke="#3f78b0" stroke-width="0.8" stroke-linejoin="round"/>
+      <text x="790" y="137.24" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">Conv 3×3</text>
+      <text x="790" y="153.57" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">256×13×13</text>
     </g>
     <g class="tg-node tg-resample" data-id="n13">
-      <polygon points="894,99.43 901.02,94.51 901.02,111.66 894,116.57" fill="#accdc3" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
-      <polygon points="862,99.43 869.02,94.51 901.02,94.51 894,99.43" fill="#e1f6f0" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
-      <rect x="862" y="99.43" width="32" height="17.15" fill="#c8eee3" fill-opacity="0.92" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
-      <text x="878" y="133.2" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">MaxPool 3×3</text>
-      <text x="878" y="149.52" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">256×6×6</text>
+      <polygon points="904,99.43 911.02,94.51 911.02,111.66 904,116.57" fill="#accdc3" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
+      <polygon points="872,99.43 879.02,94.51 911.02,94.51 904,99.43" fill="#e1f6f0" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
+      <rect x="872" y="99.43" width="32" height="17.15" fill="#c8eee3" fill-opacity="0.92" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
+      <text x="888" y="133.2" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">MaxPool 3×3</text>
+      <text x="888" y="149.52" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">256×6×6</text>
     </g>
     <g class="tg-node tg-resample" data-id="n14">
-      <polygon points="293,347.43 300.02,342.51 300.02,359.66 293,364.57" fill="#accdc3" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
-      <polygon points="261,347.43 268.02,342.51 300.02,342.51 293,347.43" fill="#e1f6f0" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
-      <rect x="261" y="347.43" width="32" height="17.15" fill="#c8eee3" fill-opacity="0.92" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
-      <text x="277" y="381.2" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">AdaptiveAvgPool</text>
-      <text x="277" y="397.52" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">256×6×6</text>
+      <polygon points="303,347.43 310.02,342.51 310.02,359.66 303,364.57" fill="#accdc3" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
+      <polygon points="271,347.43 278.02,342.51 310.02,342.51 303,347.43" fill="#e1f6f0" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
+      <rect x="271" y="347.43" width="32" height="17.15" fill="#c8eee3" fill-opacity="0.92" stroke="#2f8673" stroke-width="0.8" stroke-linejoin="round"/>
+      <text x="287" y="381.2" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">AdaptiveAvgPool</text>
+      <text x="287" y="397.52" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">256×6×6</text>
     </g>
     <g class="tg-node tg-reshape" data-id="n15">
-      <polygon points="387,292 391.1,289.13 391.1,417.13 387,420" fill="#cbcac7" stroke="#80858e" stroke-width="0.8" stroke-linejoin="round"/>
-      <polygon points="379,292 383.1,289.13 391.1,289.13 387,292" fill="#f5f4f2" stroke="#80858e" stroke-width="0.8" stroke-linejoin="round"/>
-      <rect x="379" y="292" width="8" height="128" fill="#ecebe7" stroke="#80858e" stroke-width="0.8" stroke-linejoin="round"/>
-      <text x="383" y="436.62" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">Flatten</text>
-      <text x="383" y="452.95" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">9216</text>
+      <polygon points="397,292 401.1,289.13 401.1,417.13 397,420" fill="#cbcac7" stroke="#80858e" stroke-width="0.8" stroke-linejoin="round"/>
+      <polygon points="389,292 393.1,289.13 401.1,289.13 397,292" fill="#f5f4f2" stroke="#80858e" stroke-width="0.8" stroke-linejoin="round"/>
+      <rect x="389" y="292" width="8" height="128" fill="#ecebe7" stroke="#80858e" stroke-width="0.8" stroke-linejoin="round"/>
+      <text x="393" y="436.62" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">Flatten</text>
+      <text x="393" y="452.95" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">9216</text>
     </g>
     <g class="tg-node tg-linear" data-id="n17">
-      <polygon points="471,298.4 475.1,295.53 475.1,410.73 471,413.6" fill="#c2bbd4" stroke="#7458b8" stroke-width="0.8" stroke-linejoin="round"/>
-      <polygon points="463,298.4 467.1,295.53 475.1,295.53 471,298.4" fill="#efebfa" stroke="#7458b8" stroke-width="0.8" stroke-linejoin="round"/>
-      <rect x="463" y="298.4" width="8" height="115.2" fill="#e2daf6" fill-opacity="0.92" stroke="#7458b8" stroke-width="0.8" stroke-linejoin="round"/>
-      <text x="467" y="430.22" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">Linear</text>
-      <text x="467" y="446.55" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">4096</text>
+      <polygon points="481,298.4 485.1,295.53 485.1,410.73 481,413.6" fill="#c2bbd4" stroke="#7458b8" stroke-width="0.8" stroke-linejoin="round"/>
+      <polygon points="473,298.4 477.1,295.53 485.1,295.53 481,298.4" fill="#efebfa" stroke="#7458b8" stroke-width="0.8" stroke-linejoin="round"/>
+      <rect x="473" y="298.4" width="8" height="115.2" fill="#e2daf6" fill-opacity="0.92" stroke="#7458b8" stroke-width="0.8" stroke-linejoin="round"/>
+      <text x="477" y="430.22" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">Linear</text>
+      <text x="477" y="446.55" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">4096</text>
     </g>
     <g class="tg-node tg-linear" data-id="n20">
-      <polygon points="541,298.4 545.1,295.53 545.1,410.73 541,413.6" fill="#c2bbd4" stroke="#7458b8" stroke-width="0.8" stroke-linejoin="round"/>
-      <polygon points="533,298.4 537.1,295.53 545.1,295.53 541,298.4" fill="#efebfa" stroke="#7458b8" stroke-width="0.8" stroke-linejoin="round"/>
-      <rect x="533" y="298.4" width="8" height="115.2" fill="#e2daf6" fill-opacity="0.92" stroke="#7458b8" stroke-width="0.8" stroke-linejoin="round"/>
-      <text x="537" y="430.22" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">Linear</text>
-      <text x="537" y="446.55" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">4096</text>
+      <polygon points="551,298.4 555.1,295.53 555.1,410.73 551,413.6" fill="#c2bbd4" stroke="#7458b8" stroke-width="0.8" stroke-linejoin="round"/>
+      <polygon points="543,298.4 547.1,295.53 555.1,295.53 551,298.4" fill="#efebfa" stroke="#7458b8" stroke-width="0.8" stroke-linejoin="round"/>
+      <rect x="543" y="298.4" width="8" height="115.2" fill="#e2daf6" fill-opacity="0.92" stroke="#7458b8" stroke-width="0.8" stroke-linejoin="round"/>
+      <text x="547" y="430.22" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">Linear</text>
+      <text x="547" y="446.55" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">4096</text>
     </g>
     <g class="tg-node tg-linear" data-id="n22">
-      <polygon points="611,327.54 615.1,324.67 615.1,381.59 611,384.46" fill="#c2bbd4" stroke="#7458b8" stroke-width="0.8" stroke-linejoin="round"/>
-      <polygon points="603,327.54 607.1,324.67 615.1,324.67 611,327.54" fill="#efebfa" stroke="#7458b8" stroke-width="0.8" stroke-linejoin="round"/>
-      <rect x="603" y="327.54" width="8" height="56.92" fill="#e2daf6" fill-opacity="0.92" stroke="#7458b8" stroke-width="0.8" stroke-linejoin="round"/>
-      <text x="607" y="401.09" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">Linear</text>
-      <text x="607" y="417.41" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">1000</text>
+      <polygon points="621,327.54 625.1,324.67 625.1,381.59 621,384.46" fill="#c2bbd4" stroke="#7458b8" stroke-width="0.8" stroke-linejoin="round"/>
+      <polygon points="613,327.54 617.1,324.67 625.1,324.67 621,327.54" fill="#efebfa" stroke="#7458b8" stroke-width="0.8" stroke-linejoin="round"/>
+      <rect x="613" y="327.54" width="8" height="56.92" fill="#e2daf6" fill-opacity="0.92" stroke="#7458b8" stroke-width="0.8" stroke-linejoin="round"/>
+      <text x="617" y="401.09" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">Linear</text>
+      <text x="617" y="417.41" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" text-anchor="middle" fill="#4b5563">1000</text>
     </g>
     <g class="tg-node tg-io" data-id="n23">
-      <rect x="663" y="345" width="64" height="22" rx="11" fill="#f1f0ec" stroke="#727780" stroke-width="0.8" stroke-linejoin="round"/>
-      <text x="695" y="360.38" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">output</text>
+      <rect x="673" y="345" width="64" height="22" rx="11" fill="#f1f0ec" stroke="#727780" stroke-width="0.8" stroke-linejoin="round"/>
+      <text x="705" y="360.38" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" text-anchor="middle" fill="#262a31">output</text>
     </g>
     <g class="tg-node tg-io" data-id="legend:0:io">
       <rect x="16" y="482" width="30" height="16" rx="8" fill="#f1f0ec" stroke="#727780" stroke-width="0.8" stroke-linejoin="round"/>
@@ -218,10 +218,10 @@
     </g>
   </g>
   <g class="tg-labels">
-    <rect x="143" y="22.1" width="55.9" height="14.8" rx="2" fill="#ffffff"/>
-    <text x="145" y="32.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" font-weight="600" fill="#5b616b">FEATURES</text>
-    <rect x="434" y="242.1" width="61.62" height="14.8" rx="2" fill="#ffffff"/>
-    <text x="436" y="252.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" font-weight="600" fill="#5b616b">CLASSIFIER</text>
+    <rect x="153" y="22.1" width="55.9" height="14.8" rx="2" fill="#ffffff"/>
+    <text x="155" y="32.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" font-weight="600" fill="#5b616b">FEATURES</text>
+    <rect x="444" y="242.1" width="61.62" height="14.8" rx="2" fill="#ffffff"/>
+    <text x="446" y="252.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" font-weight="600" fill="#5b616b">CLASSIFIER</text>
     <text x="54" y="493.5" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#374151">Input / output</text>
     <text x="54" y="517.5" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#374151">Convolution</text>
     <text x="212.8" y="493.5" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#374151">Pooling / resampling</text>

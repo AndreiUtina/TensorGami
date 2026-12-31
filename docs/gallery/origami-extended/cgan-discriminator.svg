@@ -159,8 +159,8 @@
     <text x="73.55" y="99.9" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#5b616b">1×16×16</text>
     <rect x="206" y="90.35" width="19.12" height="14.8" rx="2" fill="#ffffff"/>
     <text x="215.56" y="100.9" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#5b616b">256</text>
-    <rect x="130" y="162.1" width="39.1" height="14.8" rx="2" fill="#ffffff"/>
-    <text x="149.55" y="172.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#5b616b">2×16×16</text>
+    <rect x="130" y="148.1" width="39.1" height="14.8" rx="2" fill="#ffffff"/>
+    <text x="149.55" y="158.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#5b616b">2×16×16</text>
     <rect x="130" y="301.1" width="34.06" height="14.8" rx="2" fill="#ffffff"/>
     <text x="147.03" y="311.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#5b616b">64×4×4</text>
     <rect x="130" y="431.1" width="9.04" height="14.8" rx="2" fill="#ffffff"/>
