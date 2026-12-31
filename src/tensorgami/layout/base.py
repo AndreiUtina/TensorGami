@@ -40,7 +40,7 @@ class LayoutOptions:
     legend_width: float | None = None  # the most the legend takes (None: the figure's, ≥ 560)
     shapes_on_edges: bool = True
     loop_clearance: float = 14  # height of a state self-loop above its node
-    u_shape: bool = True  # fold encoder–decoder skips (U-Net) into a U (block view)
+    u_shape: bool = True  # fold encoder–decoder skips (U-Net) into a U, if it is not too long
     u_levels: int | None = None  # a U shows at most this many levels (the middle: ⋮)
 
     def __post_init__(self) -> None:

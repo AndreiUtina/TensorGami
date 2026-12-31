@@ -21,8 +21,8 @@ from tensorgami.views import get_view
     "make", [any_network, encoder_decoder, recurrent_network], ids=lambda make: make.__name__
 )
 def test_random_networks_keep_the_invariants(make, seed):
-    """No overlaps, no wire through a box, no two tensors on one line…: in both directions, in
-    level boxes and upright ones, folded as far as each level goes."""
+    """No overlaps, no wire through a box, no two tensors on one line, no endless rows…: in
+    both directions, in level boxes and upright ones, folded as far as each level goes."""
     graph = make(seed)
     for style, direction, level in product(("default", "origami"), Direction, (1, 2, 3)):
         theme = load_theme(style)
@@ -30,5 +30,7 @@ def test_random_networks_keep_the_invariants(make, seed):
         shown, scene = get_view("block").draw(graph, theme, level=level, options=options)
         try:
             check_scene(scene, shown, theme)
+            length = scene.width if direction is Direction.LEFT_RIGHT else scene.height
+            assert length <= 2000, f"{length:.0f} px long"
         except AssertionError as error:
             raise AssertionError(f"{style}, {direction}, level {level}: {error}") from error

@@ -83,6 +83,34 @@ def test_level_by_number_or_name(cnn, x):
     assert len(tg.draw(cnn, x, level="system").graph.nodes) == 3  # input → model → output
 
 
+class Tower(nn.Module):
+    """Four stages of four blocks of five layers, each layer a little wider."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        sizes = range(8, 8 * 81, 8)
+        layers = [nn.Linear(size, size + 8) for size in sizes]
+        blocks = [nn.Sequential(*layers[k : k + 5]) for k in range(0, 80, 5)]
+        self.stages = nn.ModuleList(nn.Sequential(*blocks[k : k + 4]) for k in range(0, 16, 4))
+
+    def forward(self, x):
+        for stage in self.stages:
+            x = stage(x)
+        return x
+
+
+def test_auto_shows_as_much_as_is_easy_to_read(cnn, x):
+    assert tg.draw(cnn, x, width="7in", level="auto").level == "layers"
+    model, example = Tower(), torch.randn(1, 8)
+    fig = tg.draw(model, example, width="7in", level="auto")
+    assert fig.level == "depth 2" and "level 'depth 2', 7 in wide, box names 9 pt" in repr(fig)
+    again = tg.draw(model, example, width="7in", level=fig.level)
+    assert again.graph == fig.graph and again.level == fig.level
+    assert tg.draw(model, example, level="Auto").level == "depth 2"  # to fit a screen
+    every_layer = tg.draw(model, example)
+    assert every_layer.level == "layers" and "level" not in repr(every_layer)
+
+
 def test_style_by_name_path_or_theme(cnn, x, tmp_path):
     expected = tg.draw(cnn, x, style="origami").to_svg()
     path = tmp_path / "mine.toml"
@@ -174,6 +202,7 @@ class MustNotRun(nn.Module):
         ({"colour": "red"}, TypeError, "layout options are: direction"),
         ({"style": "origamy"}, ThemeError, "built-in styles: default, etching, origami"),
         ({"level": 9}, ValueError, "level must be one of 0 system"),
+        ({"level": "automatic"}, ValueError, "or, in tg.draw, 'auto'; got 'automatic'"),
         ({"direction": "XY"}, ValueError, "direction must be 'LR'"),
         ({"view": "fancy"}, ValueError, "unknown view 'fancy'"),
         ({"wrap_width": "wide"}, TypeError, None),

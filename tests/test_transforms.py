@@ -7,11 +7,12 @@ import dataclasses
 import pytest
 from ir_fixtures import ALL, convlstm, residual_cnn, transformer, vae
 
-from tensorgami.ir import Edge, Graph, GraphBuilder, RepeatKind, invocation_id, to_json
+from tensorgami.ir import ROOT, Edge, Graph, GraphBuilder, RepeatKind, invocation_id, to_json
 from tensorgami.transforms import (
     CollapseCells,
     CollapseGroups,
     CollapseToSystem,
+    Depth,
     DetectLayerRepeats,
     DetectRecurrence,
     FoldIntoPrevious,
@@ -21,9 +22,11 @@ from tensorgami.transforms import (
     PruneEmptyGroups,
     RemoveConstants,
     RemoveLayoutOps,
+    details,
     pipeline_for,
     simplify,
 )
+from tensorgami.transforms.annotate import compose
 from tensorgami.transforms.base import normalize_edges
 from tensorgami.vocabulary import EdgeKind
 from tensorgami.vocabulary import OpCategory as C
@@ -684,13 +687,94 @@ def test_collapsed_blocks_take_the_colour_of_their_contents():
 
 @pytest.mark.parametrize(
     ("value", "level"),
-    [(2, Level.LAYERS), ("2", Level.LAYERS), ("stages", Level.STAGES), ("System", Level.SYSTEM)],
+    [
+        (2, Level.LAYERS),
+        ("2", Level.LAYERS),
+        ("stages", Level.STAGES),
+        ("System", Level.SYSTEM),
+        ("depth 3", Depth(3)),
+        (Depth(2), Depth(2)),
+        ("depth 1", Level.STAGES),  # the same thing
+        ("Depth 0", Level.SYSTEM),
+    ],
 )
 def test_levels_by_number_or_name(value, level):
-    assert Level.parse(value) is level
+    parsed = Level.parse(value)
+    assert parsed == level and type(parsed) is type(level)
+    assert Level.parse(parsed.name.lower()) == parsed  # as ``fig.level`` gives it
 
 
-@pytest.mark.parametrize("value", [5, -1, 2.5, True, "deep", None])
+@pytest.mark.parametrize("value", [5, -1, 2.5, True, "deep", "depth", "depth -1", "auto", None])
 def test_unknown_levels_are_explained(value):
     with pytest.raises(ValueError, match="level must be one of 0 system, 1 stages, 2 layers"):
         simplify(residual_cnn(), value)
+
+
+def staged(name: str = "net") -> Graph:
+    """input → two stages of two different blocks, each with a module of two layers and one
+    more layer → a single layer → output."""
+    b = GraphBuilder(name, root_type="Net")
+    last = b.input((1, 8))
+    for i in range(2):
+        stage = b.group(f"stage{i}", "Stage")
+        for j in range(2):
+            block = b.group(f"stage{i}.{j}", "Block", parent=stage)
+            mlp = b.group(f"stage{i}.{j}.mlp", "Mlp", parent=block)
+            size = 16 * (2 * i + j + 1)
+            for group, op, category in (
+                (mlp, "Linear", C.LINEAR),
+                (mlp, "Linear", C.LINEAR),
+                (block, "LayerNorm", C.NORM),
+            ):
+                node = b.node(op, category=category, group=group, outputs=[(1, size)])
+                b.edge(last, node)
+                last = node
+    head = b.node("Linear", category=C.LINEAR, outputs=[(1, 4)])
+    b.edge(last, head)
+    b.output(head)
+    return b.build()
+
+
+def test_a_depth_closes_the_modules_that_deep():
+    graph = staged()
+    assert [n.op for n in simplify(graph, "depth 3").nodes] == [
+        *("input", *("Mlp", "LayerNorm") * 4, "Linear", "output"),
+    ]
+    blocks = simplify(graph, "depth 2")
+    assert [n.op for n in blocks.nodes] == ["input", *["Block"] * 4, "Linear", "output"]
+    assert {g.id for g in blocks.groups} >= {"stage0", "stage1"}  # still framed
+    assert simplify(graph, "depth 1") == simplify(graph, Level.STAGES)
+    assert ops(simplify(graph, "depth 4")) == ops(simplify(graph, Level.LAYERS))  # not so deep
+
+
+def test_details_close_the_modules_innermost_first():
+    graph = staged()
+    levels = details(graph)
+    assert levels == [Level.LAYERS, Depth(3), Depth(2), Level.STAGES]
+    sizes = [len(simplify(graph, level).nodes) for level in levels]
+    assert sizes == sorted(sizes, reverse=True) and len(set(sizes)) == len(sizes)
+
+
+def test_details_leave_out_what_shows_no_less():
+    def network(*modules: str) -> Graph:
+        """Three layers in modules inside each other."""
+        b = GraphBuilder()
+        around = ROOT
+        for name in modules:
+            around = b.group(name, "Module", parent=around)
+        layers = [
+            b.node("Linear", category=C.LINEAR, group=around, outputs=[(1, 8)]) for _ in range(3)
+        ]
+        b.chain([b.input((1, 8)), *layers])
+        b.output(layers[-1])
+        return b.build()
+
+    assert details(network("body", "body.wrapped")) == [Level.LAYERS, Depth(2)]
+    assert details(network("body")) == [Level.LAYERS, Level.STAGES]
+    assert details(network()) == [Level.LAYERS]  # nothing to close
+
+
+def test_details_of_several_models_end_with_one_box_each():
+    """That still says how the models are linked; a single model as one box says nothing."""
+    graph = compose({"a": staged("a"), "b": staged("b")})
+    assert details(graph) == [Level.LAYERS, Depth(3), Depth(2), Level.STAGES, Level.SYSTEM]

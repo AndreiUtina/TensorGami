@@ -10,7 +10,7 @@ Status: ✅ done · 🔶 waiting on user · ⬜ not started (as in the [roadmap]
 |---|---|---|---|---|
 | 1 | [Fold only true copies](#1-fold-only-true-copies) | complex and unusual networks | S | ✅ |
 | 2 | [One track per tensor](#2-one-track-per-tensor) | visual quality, complex networks | L | ✅ |
-| 3 | [Fit any network on the page](#3-fit-any-network-on-the-page) | complex networks, visual quality | L | ⬜ |
+| 3 | [Fit any network on the page](#3-fit-any-network-on-the-page) | complex networks, visual quality | L | ✅ |
 | 4 | [Fold parallel branches and loops](#4-fold-parallel-branches-and-loops) | complex networks | M | ⬜ |
 | 5 | [Hide the bookkeeping](#5-hide-the-bookkeeping) | complex and unusual networks | M | ⬜ |
 | 6 | [Open the vocabulary](#6-open-the-vocabulary) | unusual networks | M | ⬜ |
@@ -90,14 +90,27 @@ skips those 14.
 
 ### 3. Fit any network on the page
 
-- **Today:** a row can only end where a single wire continues, so one long skip connection turns
-  wrapping off. 12 of the 32 figures are wider than 2,000 px (DenseNet-121: 25,724 px). In the six
-  tried at `width="7in"`, the text is 0.8–2.0 pt; our own minimum for print is 7 pt.
-- **Change:** rows can end anywhere, and the wires in flight continue side by side into the next
-  row. A new `level="auto"` closes modules, innermost first, until the text is readable.
-- **Files:** `layout/layered.py`, `transforms/levels.py`, `api/fit.py`
-- **Done when:** no test network is wider than 2,000 px, and `width="7in", level="auto"` gives at
-  least 7 pt text on all of them.
+- **Before:** a row could only end where a single wire continues, so one long skip connection
+  turned wrapping off. 12 of the 32 figures were wider than 2,000 px (DenseNet-121: 25,724 px). In
+  the six tried at `width="7in"`, the text was 0.8–2.0 pt; our own minimum for print is 7 pt.
+- **Change:** rows can end anywhere, and the tensors in flight continue side by side into the next
+  row. A residual block still stays whole if it fits in a row. A new `level="auto"` closes modules,
+  innermost first, until the text is readable; it may also turn the figure, or draw a U in rows.
+- **Found on the way, and fixed too:**
+  - Frames inside frames did not count what stands beside them, and the residual blocks in a U never
+    wrapped, so both could get wider than the page.
+  - `width=` and `fit=` missed larger text. Over 77 figures (gallery, classics, test networks), box
+    names now have 7.5 pt instead of 6.5 pt on average at 7 in, and 6.0 instead of 4.4 pt at 3.5 in.
+  - The levels between "stages" and "layers" had no name. Now `level="depth 3"` draws one, and
+    `fig.level` says what `"auto"` chose.
+  - The patch behind a shape could hide a piece of another tensor's wire, which then seemed to have
+    that shape. The search for its place now counts the patch, not only the text.
+- **Files:** `layout/` (`layered.py`, `tracks.py`, `ushape.py`, `label_places.py`), `views/block.py`,
+  `transforms/levels.py`, `api/` (`fit.py`, `draw.py`, `figure.py`)
+- **Result:** no test network is wider than 1,433 px. `width="7in", level="auto"` gives at least 7 pt
+  text on 28 of the 30. The other two have no modules to close: NeRF (4.2 pt) waits for package 5,
+  the neural ODE (6.0 pt) for package 4. In the gallery four figures change: the layers of the cGAN
+  (default and etching), the AlexNet slide in `origami-extended` and the VAE in `origami`.
 - **Commit:** `fit any network on the page`
 
 ### 4. Fold parallel branches and loops
@@ -108,8 +121,9 @@ skips those 14.
 - **Change:** identical parallel branches become one stacked card with "×8". A repeating run of
   layers folds even when no module encloses it.
 - **Files:** `ir/model.py`, `transforms/repeats.py`, `layout/`, `render/`
-- **Done when:** the mixture of experts shows one expert ×8, and FNO one block ×4. Mixtral is not
-  promised: its experts receive different numbers of tokens, so their shapes differ.
+- **Done when:** the mixture of experts shows one expert ×8, and FNO one block ×4. The neural ODE
+  gets 7 pt text at `width="7in", level="auto"` (left over from 3). Mixtral is not promised: its
+  experts receive different numbers of tokens, so their shapes differ.
 - **Commit:** `fold parallel branches and loops`
 
 ### 5. Hide the bookkeeping
@@ -123,7 +137,7 @@ skips those 14.
   network would count as a dead branch.
 - **Files:** `transforms/collapse.py`, a new transform, `importers/torch/`
 - **Done when:** together with 6, no test network has more than 20 % "Other operation" boxes (8 do
-  today).
+  today). NeRF gets 7 pt text at `width="7in", level="auto"` (left over from 3).
 - **Commit:** `hide bookkeeping operations`
 
 ### 6. Open the vocabulary
@@ -154,14 +168,15 @@ skips those 14.
 ### 8. Sharper drawing
 
 - **Today:** the patch behind a wire label touches 98 of 563 arrowheads in the default gallery
-  (bounding-box estimate), and keeps the page colour on a grey frame. Wires turn at hard corners,
+  (bounding-box estimate), keeps the page colour on a grey frame, and can hide a piece of a box's
+  edge (in vertical figures under a bend, on slides between two rows). Wires turn at hard corners,
   and make a step of a few pixels where two neighbours differ in height (in 16 of 75 figures). A
   tensor with several targets is painted once for each, so the way they share looks bolder. In
   vertical figures the wire into a frame often passes behind its title. Pill ends are true arcs in
   SVG but not in PNG and PDF. PDFs embed Type 3 fonts, which some paper submission systems reject.
-- **Change:** patches match their frame and spare arrowheads; neighbours line up, so that the wire
-  between them is straight; bends are rounded, by an amount each style sets; a tensor is painted
-  once; PNG and PDF use true arcs; PDFs embed TrueType fonts.
+- **Change:** patches match their frame, spare arrowheads and lie under the boxes; neighbours line
+  up, so that the wire between them is straight; bends are rounded, by an amount each style sets; a
+  tensor is painted once; PNG and PDF use true arcs; PDFs embed TrueType fonts.
 - **Files:** `layout/layered.py`, `render/edges.py`, `render/mpl.py`, `render/svg.py`,
   `api/figure.py`, the style files
 - **Done when:** no patch touches an arrowhead, no wire makes a step of less than 8 px, corners

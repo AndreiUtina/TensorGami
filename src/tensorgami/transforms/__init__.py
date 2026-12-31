@@ -14,7 +14,7 @@ from tensorgami.transforms.cleanup import (
     RemoveLayoutOps,
 )
 from tensorgami.transforms.collapse import CollapseCells, CollapseGroups, CollapseToSystem
-from tensorgami.transforms.levels import Level, pipeline_for, simplify
+from tensorgami.transforms.levels import Depth, Level, details, pipeline_for, simplify
 from tensorgami.transforms.recurrence import DetectRecurrence
 from tensorgami.transforms.repeats import DetectLayerRepeats, FoldRepeats
 
@@ -22,6 +22,7 @@ __all__ = [
     "CollapseCells",
     "CollapseGroups",
     "CollapseToSystem",
+    "Depth",
     "DetectLayerRepeats",
     "DetectRecurrence",
     "FoldIntoPrevious",
@@ -32,6 +33,7 @@ __all__ = [
     "PruneEmptyGroups",
     "RemoveConstants",
     "RemoveLayoutOps",
+    "details",
     "pipeline_for",
     "simplify",
 ]

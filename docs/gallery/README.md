@@ -54,7 +54,7 @@ an extra input, and the adversarial loss with dashed training arrows back to bot
 
 Layer by layer, top to bottom:
 
-<img src="cgan-layers.svg" alt="cGAN, layers" width="420">
+<img src="cgan-layers.svg" alt="cGAN, layers" width="590">
 
 ## VAE
 
@@ -134,9 +134,9 @@ original paper; the dense layers are bars.
 From [`examples/resnet.py`](../../examples/resnet.py): torchvision's ResNet-18 at the layer
 level. A figure wider than `wrap_width` (1100 px by default) wraps into rows that read like
 lines of text, and so does a frame wider than the room it has: each stage holds its two
-residual blocks one above the other. A row only ends where a single wire continues, so a
-residual block, with its skip alongside, is never split. (Above, AlexNet's `features` wraps
-the same way.)
+residual blocks one above the other. A row ends where a single tensor goes on, so a residual
+block, with its skip alongside, stays whole. (Above, AlexNet's `features` wraps the same way.)
+Only a block too long for a row wraps inside; there all the tensors in flight go on side by side.
 
 ![ResNet-18](resnet18.svg)
 
@@ -208,6 +208,12 @@ cannot fit shrinks only as much as it must, never taller than a page (`height=` 
 it may take), and says when its text gets small for print.
 
 ![AlexNet, 7 in wide](alexnet-paper.svg)
+
+A deeper network has too many layers for that. With `level="auto"` its modules close, innermost
+first, until the box names have at least 7 pt (on a slide: 10 pt). At this width ResNet-18 shows
+its residual blocks, but not their layers; `fig.level` says so: `"depth 2"`.
+
+![ResNet-18, 7 in wide, as much detail as is easy to read](resnet18-paper.svg)
 
 ## Animations
 

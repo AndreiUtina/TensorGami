@@ -33,11 +33,26 @@ engine, registered by group type (`BLOCK_LAYOUTS`): a transform gathers the node
 of that type (`unrolled`: the time × layer grid, 11a; `u-shape`: the U, 11b) and the layered
 engine places the group as one block, so the rest of the model is laid out around it.
 
-*Row wrapping (2026-10-13):* every level of the recursion, not only the top, wraps into rows
-when it is longer than its room (`wrap_width` less the padding of the frames around it), so a
-frame too wide for the page folds inside (AlexNet's `features`, a ResNet stage). Rows read
-like lines of text; a row ends only where a single wire continues, so a residual block is
-never split.
+*Row wrapping (2026-10-13, revised 2026-12-31):* every level of the recursion, not only the top,
+wraps into rows when it is longer than its room, so a frame too wide for the page folds inside
+(AlexNet's `features`, a ResNet stage). Rows read like lines of text.
+
+- **Room.** The layout around a frame says how much it has: `wrap_width` for the figure, for a
+  frame in it that less its padding, less the gutters beside the rows, and less the pills and
+  merge circles that share its row. The frames in a row of a U share what its boxes leave.
+- **Row ends.** A row ends where a single tensor goes on. So a residual block, with its skip
+  alongside, stays whole if it fits in a row. A longer stretch without such a place (a skip along
+  the whole network, an encoder's output that every decoder layer reads) ends its rows wherever
+  few tensors are in flight and no row stays half empty.
+- **Wires.** A tensor for another row leaves down the gap after its box, runs between the rows,
+  past any others on their left, and comes in from above. Only within its row does it have lanes
+  between the boxes, so a row is never higher for a tensor that only passes it.
+- **Limits.** A row may be 15 % longer where that saves another one, and 25 % where a pill would
+  otherwise stand alone. The levels of a U stay on one line each, so a U more than 1.8 times as
+  long as a row is drawn as rows instead.
+
+Not chosen: rows that end only where a single tensor goes on (the first version). One long skip
+turned wrapping off, and DenseNet-121 was 25,000 px wide.
 
 Top → bottom, the same rule with `wrap_height` makes columns side by side; a row or
 column shorter than the longest is centred, so the wire into it comes back to the middle.

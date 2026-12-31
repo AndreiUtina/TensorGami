@@ -129,7 +129,8 @@ comma ("64, s2, ReLU").
   wires turn and need more room. Rows wrapped from a long figure are 40 px apart; frames are
   padded by 10 px, with 16 px for a title.
 - **Direction:**
-  - feed-forward chains run left → right (and wrap into rows when wider than the page);
+  - feed-forward chains run left → right (and wrap into rows when wider than the page, between
+    residual blocks where these fit in a row);
   - deep stacks of identical blocks (Transformer, ResNet stage) run top → bottom;
   - unrolled recurrence puts time on the x-axis and layer depth on the y-axis (input at the
     bottom).
@@ -150,6 +151,10 @@ comma ("64, s2, ReLU").
 | **L2 layers** (default) | every layer, activations folded | Conv → BN → ReLU → … ⊕ |
 | L3 operators | framework operators and parameters | conv2d, sub, div, mul, add |
 | L4 cell internals | gates and point-wise ops, with equations | LSTM / GRU cell |
+
+Between L1 and L2, a large network can close its modules at any depth (`level="depth 3"`).
+`level="auto"` takes the most detail with which the box names keep 7 pt in print or 10 pt on a
+slide.
 
 | View | Node semantics | Default for |
 |---|---|---|

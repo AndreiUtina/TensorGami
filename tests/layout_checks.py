@@ -155,16 +155,23 @@ def check_clear_of_boxes(found: Wires, lines: list[Line], nodes: dict[str, Node]
                 )
 
 
-def check_labels(scene: Scene, theme: Theme, found: Wires) -> None:
-    """No tensor shape covers a box, a frame's title or another shape, or leaves the page."""
+def _shapes(theme: Theme, found: Wires) -> list[tuple[Edge, Box]]:
+    """The wires that a tensor shape is written beside, each with the box of that text."""
     font, measurer = theme.font(TextRole.ANNOTATION), HeuristicTextMeasurer()
-    labels = []
+    shapes = []
     for edge, _ in found:
         if edge.label and edge.label_at:
             size = (measurer.width(edge.label, font), font.size * 1.2)
             w, h = size[::-1] if edge.label_upright else size
-            labels.append((edge.label, Box.centered(edge.label_at.x, edge.label_at.y, w, h)))
+            shapes.append((edge, Box.centered(edge.label_at.x, edge.label_at.y, w, h)))
+    return shapes
+
+
+def check_labels(scene: Scene, theme: Theme, found: Wires) -> None:
+    """No tensor shape covers a box, a frame's title or another shape, or leaves the page."""
+    labels = [(edge.label, box) for edge, box in _shapes(theme, found)]
     page = Box(0, 0, scene.width, scene.height)
+    measurer = HeuristicTextMeasurer()
     captions = [box for g in scene.groups for box in caption_boxes(g, theme, measurer)]
     for text, box in labels:
         assert inside(box, page), f"the shape {text} leaves the page"
@@ -174,6 +181,27 @@ def check_labels(scene: Scene, theme: Theme, found: Wires) -> None:
             assert not overlap(box, caption, pad=1), f"the shape {text} covers a title"
     for (text, box), (other, other_box) in combinations(labels, 2):
         assert not overlap(box, other_box, pad=1), f"the shapes {text} and {other} overlap"
+
+
+def check_patches(scene: Scene, theme: Theme) -> None:
+    """The patch behind a tensor shape hides no edge of a box and no wire of another tensor. (It
+    may have to where they are dense, so this is no part of :func:`check_scene`.)"""
+    found = wires(scene, theme)
+    lines = _lines(found)
+    for edge, text in _shapes(theme, found):
+        patch = text.inflate(theme.metrics.label_halo)
+        for n in scene.nodes:
+            assert not overlap(patch, n.box, pad=0.5), f"{edge.label} hides an edge of {n.id}"
+        for level, (low, high), (start, end) in (
+            (True, (patch.y, patch.bottom), (patch.x, patch.right)),
+            (False, (patch.x, patch.right), (patch.y, patch.bottom)),
+        ):
+            first = bisect_right(lines, (level, low, math.inf))
+            for _, _, a, b, i in lines[first : bisect_left(lines, (level, high))]:
+                other = found[i][0]
+                assert other.source == edge.source or not (a < end and b > start), (
+                    f"{edge.label} hides a part of {other.source}→{other.target}"
+                )
 
 
 def check_scene(scene: Scene, graph: Graph, theme: Theme, *, monotonic: str | None = None):

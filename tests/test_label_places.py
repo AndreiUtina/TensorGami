@@ -23,8 +23,8 @@ LEVEL = (Point(100, 100), Point(200, 100))  # a wire of 100 px
 UPRIGHT = (Point(100, 100), Point(100, 200))
 
 
-def page(*boxes: Box) -> Surroundings:
-    around = Surroundings(Box(0, 0, 400, 400))
+def page(*boxes: Box, patch: float = 0.0) -> Surroundings:
+    around = Surroundings(Box(0, 0, 400, 400), patch)
     around.add(*boxes)
     return around
 
@@ -69,6 +69,22 @@ def test_a_text_keeps_off_the_wires_of_other_tensors():
     around.add_wire((Point(120, 50), Point(120, 150)), "other")
     around.add_wire((Point(180, 50), Point(180, 150)), "other")
     assert place(LEVEL, around, width=50.0)[0].y in (91, 109)  # it may cross that if it must
+
+
+def test_the_patch_behind_a_text_does_not_hide_the_wire_of_another_tensor():
+    """It would look like the shape of that wire. The text's own wire may be close."""
+    for patch, at in ((0.0, Point(150, 91)), (2.5, Point(150, 109))):
+        around = page(patch=patch)
+        around.add_wire((Point(50, 83), Point(250, 83)), "other")  # 2 px above the usual place
+        around.add_wire(LEVEL, "t")
+        assert place(LEVEL, around)[0] == at
+
+
+def test_the_patch_behind_a_text_hides_the_edge_of_a_box_only_if_it_has_to():
+    above, below = Box(90, 60, 120, 24), Box(90, 116, 120, 24)  # 1 px from a text at the wire
+    assert place(LEVEL, page(above))[0] == Point(150, 91)
+    assert place(LEVEL, page(above, patch=2.5))[0] == Point(150, 109)
+    assert place(LEVEL, page(above, below, patch=2.5))[0] == Point(150, 91)  # better than none
 
 
 def test_a_text_stands_before_a_branch_of_its_own_wire():

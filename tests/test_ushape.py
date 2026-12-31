@@ -10,6 +10,7 @@ from layout_checks import check_scene, routes
 
 from tensorgami.ir import U_LEVEL, U_SIDE, USHAPE, Graph, GraphBuilder
 from tensorgami.layout import Direction, LayoutOptions, layout
+from tensorgami.layout.tracks import TRACK
 from tensorgami.scene import Side
 from tensorgami.style import load_theme
 from tensorgami.transforms import FoldIntoPrevious, simplify
@@ -382,6 +383,71 @@ def test_merge_notes_sit_where_no_wire_is(theme):
         assert merge.note_side in (
             (Side.TOP, Side.BOTTOM) if direction == "LR" else (Side.RIGHT, Side.LEFT)
         )
+
+
+# --------------------------------------------------------------------------- long levels
+
+
+def is_u(graph: Graph) -> bool:
+    return any(g.type_name == USHAPE for g in graph.groups)
+
+
+def long_unet(layers: int, levels: int = 3) -> Graph:
+    """A U-Net with so many different convolutions on both sides of every level."""
+    b = GraphBuilder("long", root_type="LongUNet")
+    x = b.input((1, 3, 64, 64))
+
+    def side(x: str, size: int) -> str:
+        for k in range(layers):
+            conv = b.node("Conv2d", category=C.CONV, outputs=[(1, 16 + 8 * k, size, size)])
+            b.edge(x, conv)
+            x = conv
+        return x
+
+    skips = []
+    for k in range(levels):
+        skips.append(side(x, 64 >> k))
+        x = b.node("MaxPool2d", category=C.RESAMPLE, outputs=[(1, 16, 32 >> k, 32 >> k)])
+        b.edge(skips[-1], x)
+    for k in reversed(range(levels)):
+        up = b.node("Upsample", category=C.RESAMPLE, outputs=[(1, 16, 64 >> k, 64 >> k)])
+        cat = b.node("cat", category=C.MERGE, outputs=[(1, 32, 64 >> k, 64 >> k)])
+        b.chain([x, up, cat])
+        b.edge(skips[k], cat)
+        x = side(cat, 64 >> k)
+    b.output(x)
+    return b.build()
+
+
+def test_frames_in_a_u_wrap_to_fit_its_rows(theme):
+    """Each gets the same part of what the boxes leave free in a row, so equal blocks still
+    look alike, but for a wire more or less between two rows."""
+    draw, graph = get_view("block").draw, diffusion_unet(3)
+    line, flat = draw(graph, theme, level=2, options=NO_WRAP)
+    shown, scene = draw(graph, theme, level=2, options=LayoutOptions(wrap_width=1100))
+    check_scene(scene, shown, theme)
+    assert is_u(line) and is_u(shown)
+    assert scene.width < 1.2 * 1100 < flat.width
+    heights = [f.box.h for f in scene.groups]
+    assert max(heights) - min(heights) <= TRACK
+
+
+@pytest.mark.parametrize("direction", list(Direction))
+def test_a_u_with_very_long_levels_is_drawn_in_rows(theme, direction):
+    """A level stays on one line, so the U would be far wider (or taller) than any page."""
+
+    def draw(layers: int, **options) -> tuple[Graph, float]:
+        options = LayoutOptions(direction=direction, **options)
+        shown, scene = get_view("block").draw(long_unet(layers), theme, level=2, options=options)
+        check_scene(scene, shown, theme)
+        return shown, scene.width if direction is Direction.LEFT_RIGHT else scene.height
+
+    layers = 6 if direction is Direction.LEFT_RIGHT else 12
+    assert is_u(draw(2)[0])
+    shown, length = draw(layers)
+    assert not is_u(shown) and length < 1.3 * 1100
+    for kept in ({"u_levels": 4}, {"wrap_width": None, "wrap_height": None}):  # asked for
+        assert is_u(draw(layers, **kept)[0])
 
 
 # --------------------------------------------------------------------------- u_levels

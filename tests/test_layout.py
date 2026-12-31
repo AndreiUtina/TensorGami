@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
-from itertools import pairwise
+from itertools import pairwise, product
 
 import pytest
 from ir_fixtures import ALL, convlstm, residual_cnn, transformer
@@ -314,32 +314,36 @@ def test_a_short_last_row_is_centred_under_the_long_one(theme):
     check_scene(scene, graph, theme)
 
 
-def test_no_row_holds_only_an_input_or_output_pill():
-    """A lone pill joins its neighbour row, even if that row grows a little long."""
-    from types import SimpleNamespace
+def _in_rows(scene) -> list[list]:
+    """The boxes of each row, from the top."""
+    rows = []
+    for node in sorted(scene.nodes, key=lambda n: n.box.y):
+        if node.id.startswith("legend:"):
+            continue
+        if rows and node.box.y < max(n.box.bottom for n in rows[-1]):
+            rows[-1].append(node)
+        else:
+            rows.append([node])
+    return rows
 
-    from tensorgami.layout.layered import _Level
 
+@pytest.mark.parametrize("length", [7, 8, 12, 17, 21])
+def test_no_row_holds_only_pills_and_circles(theme, length):
+    """The input, which also goes to the last ``+``, and that ``+`` with the output: they would
+    have a row of their own, but join their neighbours, which get a little longer."""
     b = GraphBuilder()
     x = b.input((1, 8))
-    layers = []
-    prev = x
-    for _ in range(3):
-        n = b.node("Linear", category=C.LINEAR, outputs=[(1, 8)])
-        b.edge(prev, n)
-        layers.append(n)
-        prev = n
-    out = b.output(prev)
-    order = [x, *layers, out]
-    level = SimpleNamespace(
-        items={k: SimpleNamespace(node=k, dummy=False) for k in order},
-        ranks={r: [k] for r, k in enumerate(order)},
-        run=SimpleNamespace(g=b.build()),
-    )
-    merge = _Level._no_lone_pills
-    assert merge(level, [[0, 1], [2, 3], [4]]) == [[0, 1], [2, 3, 4]]  # the output joins
-    assert merge(level, [[0], [1, 2], [3, 4]]) == [[0, 1, 2], [3, 4]]  # so does the input
-    assert merge(level, [[0, 1], [2, 3, 4]]) == [[0, 1], [2, 3, 4]]
+    layers = [b.node("Linear", category=C.LINEAR, outputs=[(1, 8)]) for _ in range(length)]
+    add = b.node("add", category=C.MERGE, outputs=[(1, 8)])
+    b.chain([x, *layers, add])
+    b.edge(x, add)
+    b.output(add)
+    graph = b.build()
+    scene = layout(graph, theme, LayoutOptions(wrap_width=700))
+    check_scene(scene, graph, theme)
+    rows = _in_rows(scene)
+    assert len(rows) >= 2 and all(C.LINEAR in {n.category for n in row} for row in rows)
+    assert scene.width <= 1.25 * 700 + 2 * 16  # the margins
 
 
 def _framed_chain(length: int, *, skip: bool = False):
@@ -395,15 +399,122 @@ def test_frames_inside_frames_wrap_to_fit_the_outer_padding(theme):
     frames = {g.id: g.box for g in scene.groups}
     assert len(_rows(scene, {n.id for n in graph.members("model.block")})) >= 2
     assert frames["model.block"].w <= 900 - 2 * 14  # the outer frame's padding comes off
+    assert scene.width <= 1.15 * 900 + 2 * 16
     check_scene(scene, graph, theme)
 
 
-def test_a_residual_block_is_never_split_across_rows(theme):
-    """Its skip runs alongside every layer: no place where a single wire continues."""
-    graph = _framed_chain(14, skip=True)
+@pytest.mark.parametrize("wrap", [620, 640, 900])
+def test_a_frame_keeps_to_the_length_of_a_row(theme, wrap):
+    """Together with the pills beside it, the wires beside its own rows, and the ports of a
+    tensor that enters it in the middle. The usual 15 % more are fine."""
+    for length, entered in product((7, 11, 14, 17), (0, 3, 6)):
+        b = GraphBuilder()
+        x = b.input((1, 8))
+        block = b.group("block", "Block")
+        layers = [
+            b.node("Linear", category=C.LINEAR, group=block, outputs=[(1, 8)])
+            for _ in range(length)
+        ]
+        b.chain([x, *layers])
+        if entered:
+            b.edge(x, layers[entered])
+        y = b.output(layers[-1])
+        scene = layout(b.build(), theme, LayoutOptions(wrap_width=wrap, legend=False))
+        boxes = {n.id: n.box for n in scene.nodes}
+        (frame,) = [g.box for g in scene.groups]
+        assert boxes[x].right < frame.x and frame.right < boxes[y].x
+        assert scene.width - 2 * 16 <= 1.16 * wrap, (length, entered)
+
+
+def test_rows_end_between_residual_blocks_that_fit_in_one(theme):
+    """Inside a block its skip runs alongside every layer; after it a single tensor goes on."""
+    b = GraphBuilder()
+    last, blocks = b.input((1, 8)), []
+    for _ in range(6):
+        layers = [b.node("Linear", category=C.LINEAR, outputs=[(1, 8)]) for _ in range(3)]
+        add = b.node("add", category=C.MERGE, outputs=[(1, 8)])
+        b.chain([last, *layers, add])
+        b.edge(last, add)
+        blocks.append({*layers, add})
+        last = add
+    b.output(last)
+    graph = b.build()
     scene = layout(graph, theme, LayoutOptions(wrap_width=900))
-    assert len(_rows(scene, {n.id for n in graph.nodes if n.op == "Linear"})) == 1
     check_scene(scene, graph, theme)
+    rows = [{n.id for n in row} for row in _in_rows(scene)]
+    assert len(rows) >= 3 and all(any(block <= row for row in rows) for block in blocks)
+
+
+@pytest.mark.parametrize("direction", list(Direction))
+def test_a_block_too_long_for_a_row_wraps_with_its_skip(theme, direction):
+    """No place inside where a single tensor goes on: rows (or columns) end where it is best,
+    and the skip goes round the others, on a track of its own."""
+    graph = _framed_chain(14, skip=True)
+    options = LayoutOptions(direction=direction, wrap_width=900, wrap_height=900)
+    scene = layout(graph, theme, options)
+    check_scene(scene, graph, theme)
+    length = scene.width if direction is Direction.LEFT_RIGHT else scene.height
+    assert length <= 1.25 * 900
+    lines = {n.box.cy if direction is Direction.LEFT_RIGHT else n.box.cx for n in scene.nodes}
+    assert len(lines) >= 3
+
+
+def test_where_rows_end():
+    from tensorgami.layout.layered import Room, _row_ends
+
+    levels = list(range(9))  # an input, two residual blocks of three layers, two layers
+    flight = {0: 1, 1: 2, 2: 2, 3: 1, 4: 2, 5: 2, 6: 1, 7: 1}
+    sizes, gaps = dict.fromkeys(levels, 100.0), dict.fromkeys(levels, 50.0)
+
+    def ends(wrap, flight=flight):
+        return _row_ends(levels, flight, sizes, gaps, Room(wrap, 1.15 * wrap))
+
+    assert ends(450) == [0, 3, 6, 7]  # a block fits in a row: only where one tensor goes on
+    assert ends(250) == [0, 2, 3, 5, 6, 7]  # it does not: also inside, two layers and one
+    many = {**dict.fromkeys(range(8), 4), 1: 2, 5: 2}  # one long stretch
+    assert ends(600, many) == [1, 5]  # few rows, and few tensors that go on side by side
+    del many[1]  # no row may end there
+    assert ends(600, many) == [2, 5]
+
+
+def test_wires_past_different_rows_share_a_track(theme):
+    """A long skip goes round the rows it passes; the next one, further down, on the same line."""
+    b = GraphBuilder()
+    x = b.input((1, 8))
+    layers = [b.node("Linear", category=C.LINEAR, outputs=[(1, 8)]) for _ in range(34)]
+    b.chain([x, *layers])
+    first, second = (layers[1], layers[15]), (layers[17], layers[32])
+    b.edge(*first)
+    b.edge(*second)
+    b.output(layers[-1])
+    graph = b.build()
+    scene = layout(graph, theme, LayoutOptions(wrap_width=700))
+    check_scene(scene, graph, theme)
+    left = {
+        (edge.source, edge.target): min(p.x for p in path) for edge, path in routes(scene, theme)
+    }
+    assert left[first] == left[second] < min(n.box.x for n in scene.nodes if n.id in layers)
+
+
+def test_several_wires_between_rows_have_as_much_room_as_one(theme):
+    """Room for a shape between the first of them and the boxes above."""
+    b = GraphBuilder()
+    x = b.input((1, 8))
+    layers = [b.node("Linear", category=C.LINEAR, outputs=[(1, 8 + k)]) for k in range(12)]
+    b.chain([x, *layers])
+    b.edge(layers[1], layers[-1])  # beside the chain in every gap between two rows
+    b.output(layers[-1])
+    graph = b.build()
+    scene = layout(graph, theme, LayoutOptions(wrap_width=700))
+    check_scene(scene, graph, theme)
+    corners = {p.y for _, path in routes(scene, theme) for p in path}
+    wires = []
+    for above, below in pairwise(_in_rows(scene)):
+        bottom, top = max(n.box.bottom for n in above), min(n.box.y for n in below)
+        between = [y for y in corners if bottom < y < top]
+        assert min(between) - bottom == top - max(between) == pytest.approx(20)
+        wires.append(len(between))
+    assert set(wires) == {1, 2}
 
 
 def test_a_pill_stays_beside_a_frame_that_nearly_fills_the_width():
@@ -519,6 +630,15 @@ def test_wrapping_never_leaves_a_lone_pill_and_balances_rows():
     assert _best_cuts(levels, levels[:-1], sizes, gaps, 1100) == [1]  # [input, block] | rest
     even = dict.fromkeys(levels, 300.0)
     assert _best_cuts(levels, levels[:-1], even, gaps, 1100) == [2]  # 3 + 3, not 4 + 2
+
+
+def test_a_wide_block_sets_the_pace_only_up_to_a_limit():
+    from tensorgami.layout.layered import _best_cuts
+
+    levels, sizes = [0, 1, 2, 3], {0: 130.0, 1: 1250.0, 2: 300.0, 3: 300.0}
+    gaps = dict.fromkeys(levels, 48.0)
+    assert _best_cuts(levels, levels[:-1], sizes, gaps, 1100) == [1]  # beside the wide block
+    assert _best_cuts(levels, levels[:-1], sizes, gaps, 1100, 1265) == [0, 1]
 
 
 def test_no_wrap_when_it_barely_narrows_the_figure():
@@ -900,11 +1020,12 @@ def test_a_side_input_passes_the_rows_above_the_one_it_enters(theme):
     check_scene(scene, graph, theme)
     rows = _rows(scene, set(layers[2:]))
     boxes = {n.id: n.box for n in scene.nodes}
-    assert len(rows) == 2 and boxes[layers[10]].cy == max(rows)
+    entered = boxes[layers[10]].cy
+    assert len(rows) >= 2 and entered == max(rows)
     side = next(e for e in scene.edges if e.source == layers[1])
     assert side.entry is Side.TOP
-    first_row = [b for k, b in boxes.items() if k in layers[2:] and b.cy == min(rows)]
-    assert max(p.x for p in side.via) > max(box.right for box in first_row)
+    above = [box for k, box in boxes.items() if k in layers[2:] and box.cy < entered - 1]
+    assert max(p.x for p in side.via) > max(box.right for box in above)
 
 
 @pytest.mark.parametrize("direction", list(Direction))

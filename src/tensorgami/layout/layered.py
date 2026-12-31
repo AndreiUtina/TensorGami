@@ -8,12 +8,16 @@ frames never overlap other boxes. Inside a block:
 2. **ports**: an edge entering the block at a node that is not in its first rank (e.g. a
    residual skip into the block's ``+``) enters through a port on the border; likewise for an
    edge leaving from inside (a U-Net skip). Once a border has one, every tensor crossing it does;
-3. **lanes**: a tensor passing several ranks gets a slot in each, so it runs *around* the boxes;
+3. **lanes**: a tensor passing several ranks gets a slot in each, so it runs *around* the boxes
+   (into another row of a wrapped block, it runs between the rows instead);
 4. **order** within each rank by barycentre sweeps (fewer crossings), ties by execution order;
 5. **cross coordinates** aligning each box with the boxes that feed it (straight chains);
 6. **tracks**: in the gap between two ranks, and between two rows of a wrapped block, a line of
    its own for every tensor that turns there (:mod:`tensorgami.layout.tracks`);
 7. **flow coordinates**, with gaps wide enough for the tracks and the tensor shapes.
+
+A block longer than the room it has wraps into rows. Steps 3 to 6 then run twice: on one row, to
+see where rows can end, and on the rows chosen.
 
 Once all wires are drawn, each shape gets its place beside its wire
 (:mod:`tensorgami.layout.label_places`).
@@ -28,7 +32,7 @@ import dataclasses
 import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from itertools import pairwise
+from itertools import pairwise, takewhile
 
 from tensorgami.ir import MODELS, ROOT, VOLUME, Graph, Group
 from tensorgami.ir import Node as GraphNode
@@ -45,6 +49,8 @@ from tensorgami.layout.tracks import (
     ABOVE,
     BACK,
     BELOW,
+    OVER,
+    ROW,
     TRACK,
     UP,
     Channel,
@@ -68,11 +74,17 @@ DUMMY_CROSS = 6.0
 PORT_GAP = 20.0
 TURN = 14.0  # beside a row: from its last box to the first wire that turns into the next one
 BORDER = 12.0  # between the wires beside the rows and the edge of the figure or frame
+SLACK = 1.15  # a row may be this much longer than asked for, where that saves another one
+COMPANY = 0.3  # of a row, at most, a frame leaves to the pills and circles next to it
+JOIN = 1.25  # a row may be this much longer where a pill would otherwise stand alone
 FAR = 1e5  # beyond everything
 
 #: group type → layout of such a group as one block (e.g. the unrolled view's time × layer
 #: grid); registered by the modules that define them, framed only if the class says so
 BLOCK_LAYOUTS: dict[str, type] = {}
+
+#: too small for a row of their own: input and output pills, merge circles
+SMALL = frozenset({OpCategory.IO, OpCategory.MERGE})
 
 FC = tuple[float, float]  # (flow, cross)
 Tensor = tuple[str, int]  # the node it comes from, and which of its outputs it is
@@ -84,6 +96,23 @@ def _ceil(value: float, step: float = GRID) -> float:
 
 def _shift(points: list[FC], df: float, dc: float) -> list[FC]:
     return [(f + df, c + dc) for f, c in points]
+
+
+@dataclass(frozen=True)
+class Room:
+    """How far a group's content may run along the flow: beyond ``wrap`` it wraps into rows (left
+    → right) or columns (top → bottom); where a little more saves another row, up to ``most``."""
+
+    wrap: float = math.inf
+    most: float = math.inf
+
+    def less(self, by: float) -> Room:
+        return Room(self.wrap - by, self.most - by)
+
+    def beside(self, other: float) -> Room:
+        """The room next to something else in the same row."""
+        most = self.most - other
+        return Room(min(self.wrap, most), most)
 
 
 @dataclass
@@ -202,6 +231,9 @@ class _Run:
         self.side_inputs = self._side_inputs()
         for index in self.side_inputs:  # its wire runs between two frames: no room for a label
             self.labels.pop(index, None)
+        length = opts.wrap_width if self.lr else opts.wrap_height
+        #: group → the room for its content, given by the layout around it
+        self.rooms = {ROOT: Room() if length is None else Room(length, SLACK * length)}
 
     def _same_ends(self) -> dict[Tensor, Tensor]:
         """Several outputs of one node that all go to the same places run on one line."""
@@ -408,7 +440,7 @@ class _Run:
             for i, size in sizes.items()
         }
 
-    def _loop_pads(self, node_id: str) -> FC:
+    def loop_pads(self, node_id: str) -> FC:
         """Space for state self-loops: above the node (LR) or to its right (TB)."""
         n = len(self.loops.get(node_id, ()))
         pad = self.opts.loop_clearance + 10 * (n - 1) + 6 if n else 0.0
@@ -478,19 +510,6 @@ class _Run:
             return pad, pad, top, pad, min_w
         return top, pad, pad, pad, min_w
 
-    def room(self, group_id: str) -> float | None:
-        """How long a group's content may run along the flow before it wraps into rows (left
-        → right) or columns (top → bottom): ``wrap_width`` or ``wrap_height``, less the padding
-        of its own frame and of every frame around it."""
-        width = self.opts.wrap_width if self.lr else self.opts.wrap_height
-        if width is None:
-            return None
-        for group in [self.g.group(group_id), *self.g.ancestors(group_id)]:
-            if group.id != ROOT and self.framed(group):
-                before, after, *_ = self._frame_pads(group)
-                width -= before + after
-        return width
-
     # ------------------------------------------------------------------ recursion
 
     def lift(self, node_id: str, group_id: str) -> str | None:
@@ -504,36 +523,37 @@ class _Run:
 
     def layout_group(self, group_id: str) -> _Block:
         special = BLOCK_LAYOUTS.get(self.g.group(group_id).type_name) if group_id != ROOT else None
-        if special is not None:
-            return special(self, group_id).solve()
-        items = {f"g:{child.id}": self.child(child) for child in self.g.children(group_id)}
-        for node in self.g.members(group_id):
-            fs, cs = self.node_fc(node.id)
-            before, after = self._loop_pads(node.id)
-            items[node.id] = _Item(
-                node.id,
-                self.exec[node.id],
-                fs,
-                before + cs + after,
-                node=node.id,
-                inner=(0.0, before),
-            )
-        return _Level(self, group_id, items).solve()
+        return (special or _Level)(self, group_id).solve()
 
-    def child(self, group: Group) -> _Item:
-        """A group inside another: laid out on its own, with room for its frame."""
-        block = self.layout_group(group.id)
+    def first(self, group: Group) -> float:
+        """When a group first runs: its place in the execution order."""
+        return min((self.exec[n.id] for n in self.g.nodes_under(group.id)), default=1e9)
+
+    def child(self, group: Group, room: Room) -> _Item:
+        """A group inside another: laid out on its own in the room it has there, with its frame."""
         if self.framed(group):
             fb, fa, cb, ca, min_w = self._frame_pads(group)
         else:
             fb = fa = cb = ca = min_w = 0.0
+        self.rooms[group.id] = room.less(fb + fa)
+        block = self.layout_group(group.id)
         flow_size, cross_size = fb + block.flow + fa, cb + block.cross + ca
         if self.lr:
             flow_size = max(flow_size, min_w)
         else:
             cross_size = max(cross_size, min_w)
-        order = min((self.exec[n.id] for n in self.g.nodes_under(group.id)), default=1e9)
-        return _Item(f"g:{group.id}", order, flow_size, cross_size, block=block, inner=(fb, cb))
+        key, order = f"g:{group.id}", self.first(group)
+        return _Item(key, order, flow_size, cross_size, block=block, inner=(fb, cb))
+
+    def gap_beside(self, labels: list[str]) -> float:
+        """The gap that wires with these shapes need at least, tracks aside."""
+        size = self.theme.font(TextRole.ANNOTATION).size
+        gap = self.opts.rank_gap
+        if labels:
+            along = self.lr and not self.upright_labels
+            widest = max(self.label_width(text) for text in labels) if along else size
+            gap = max(gap, widest + 16)
+        return gap
 
     # ------------------------------------------------------------------ scene
 
@@ -693,7 +713,7 @@ class _Run:
         self, page: Box, boxes: dict[str, Box], frames: list[SceneGroup], notes: list[Note]
     ) -> Surroundings:
         """All that a text beside a wire must not cover."""
-        around = Surroundings(page)
+        around = Surroundings(page, self.theme.metrics.label_halo)
         around.add(*(Box.centered(note.at.x, note.at.y, 16, 12) for note in notes))
         for frame in frames:
             around.add(*caption_boxes(frame, self.theme, self.measurer))
@@ -792,12 +812,57 @@ def _simplify(points: list[Point]) -> list[Point]:
     return out
 
 
+def _row_ends(
+    levels: list[int], flight: dict[int, int], sizes: dict, gaps: dict, room: Room
+) -> list[int]:
+    """The ranks after which a row may end: those where a single tensor goes on; and in a
+    stretch between two of these that is too long for a row even so, the best places inside it,
+    which leave few rows, few tensors going on side by side, and no row half empty.
+
+    ``flight``: how many tensors go on after each rank (left out: no row can end there)."""
+    start, flow = [], 0.0
+    for r in levels:
+        start.append(flow)
+        flow += sizes[r] + gaps[r]
+    limit = max(room.wrap, min(SLACK * max(sizes[r] for r in levels), room.most), 1.0)
+    ends: list[int] = []
+    first = 0  # of the stretch
+    for n, r in enumerate(levels):
+        if r != levels[-1] and flight.get(r, 2) > 1:
+            continue
+        best = {first - 1: (0.0, 0)}  # where a row ends → (cost up to there, where the last did)
+        for j in range(first, n + 1):
+            if j < n and levels[j] not in flight:
+                continue
+            others = flight[levels[j]] - 1 if j < n else 0
+            for i in range(j, first - 1, -1):  # a row from i to j
+                length = start[j] + sizes[levels[j]] - start[i]
+                if length > limit and i < j and j in best:
+                    break
+                if i - 1 in best:
+                    empty = 1 - min(length / limit, 1.0) if j < n else 0.0
+                    cost = best[i - 1][0] + 3 + others + 2 * empty**2
+                    best[j] = min(best.get(j, (math.inf, 0)), (cost, i - 1))
+        end = n
+        while end >= first:
+            ends.append(levels[end])
+            end = best[end][1]
+        first = n + 1
+    return sorted(ends)[:-1]
+
+
 def _best_cuts(
-    levels: list[int], cuts: list[int], sizes: dict, gaps: dict, width: float
+    levels: list[int],
+    cuts: list[int],
+    sizes: dict,
+    gaps: dict,
+    width: float,
+    most: float = math.inf,
 ) -> list[int]:
     """Row breaks (after the given ranks) for wrapping: the fewest rows whose widest row is
     no wider than ``width`` (or than the widest unbreakable block + 15 %, when that block is
-    nearly as wide or wider), balanced so that the widest row is as narrow as possible.
+    nearly as wide or wider, but at ``most`` so wide), balanced so that the widest row is as
+    narrow as possible.
 
     The legal cuts split the ranks into unbreakable units; greedy packing finds the fewest
     rows, then a small dynamic programme balances them (O(units² × rows))."""
@@ -821,7 +886,7 @@ def _best_cuts(
     widest_unit = max(span(i, i) for i in range(len(units)))
     # a block (nearly) as wide as ``width`` sets the pace — e.g. a frame that wrapped itself
     # to fit: 15 % slack beats a row holding a lone pill
-    limit = max(width, widest_unit * 1.15)
+    limit = max(width, min(widest_unit * SLACK, most))
     rows, i = 0, 0
     while i < len(units):  # greedy: as many units per row as fit → fewest rows
         j = i
@@ -840,7 +905,8 @@ def _best_cuts(
                 value = max(best[i][k - 1], span(i, j - 1))
                 if value < best[j][k] - 1e-9:
                     best[j][k], back[j][k] = value, i
-    if best[n][rows] > 0.8 * span(0, n - 1):
+    total = span(0, n - 1)
+    if best[n][rows] > 0.8 * total and total <= most:
         return []  # a second row that saves < 20 % of the width would only strand small items
     breaks, j = [], n
     for k in range(rows, 0, -1):
@@ -867,10 +933,26 @@ class _Level:
     Every edge takes its course through channels, where each tensor has a track of its own
     (:mod:`tensorgami.layout.tracks`): the gap after a rank, ``("gap", rank)`` (after the last
     one of a row, the gutter beside it), the gutter before a row, ``("start", row)``, the space
-    below a row, ``("row", row)``, and the way past whole rows, ``("past", 0)``."""
+    below a row, ``("row", row)``, and the ways past whole rows, beside all of them:
+    ``("past", "before")``, and ``("past", "after")`` for what comes in from the side."""
 
-    def __init__(self, run: _Run, group_id: str, items: dict[str, _Item]) -> None:
-        self.run, self.gid, self.items = run, group_id, items
+    def __init__(self, run: _Run, group_id: str) -> None:
+        self.run, self.gid, self.room = run, group_id, run.rooms[group_id]
+        self.items: dict[str, _Item] = {}
+        self.groups = {f"g:{child.id}": child for child in run.g.children(group_id)}
+        for key, group in self.groups.items():  # laid out once it is known what is beside it
+            self.items[key] = _Item(key, run.first(group), 0.0, 0.0)
+        for node in run.g.members(group_id):
+            fs, cs = run.node_fc(node.id)
+            before, after = run.loop_pads(node.id)
+            self.items[node.id] = _Item(
+                node.id,
+                run.exec[node.id],
+                fs,
+                before + cs + after,
+                node=node.id,
+                inner=(0.0, before),
+            )
         self.forward: list[tuple[int, str, str]] = []  # (edge, source item, target item)
         self.back: list[tuple[int, str, str]] = []  # feedback, such as the state of a loop
         self.entering: list[tuple[int, str]] = []  # (edge, target item): source is outside
@@ -884,7 +966,8 @@ class _Level:
             elif b is None and a is not None:
                 self.leaving.append((i, a))
             elif a is not None and a != b:
-                (self.forward if items[a].order < items[b].order else self.back).append((i, a, b))
+                later = self.items[a].order < self.items[b].order
+                (self.forward if later else self.back).append((i, a, b))
         self.fed_back = {i for i, _, _ in self.back}
 
     # ------------------------------------------------------------------ pipeline
@@ -894,18 +977,25 @@ class _Level:
             return _Block(0.0, 0.0)
         self._rank()
         self._add_ports()
+        self._lay_out_groups()
+        self._arrange([sorted({it.rank for it in self.items.values()})])
+        rows = self._rows()
+        if len(rows) > 1:
+            self._arrange(rows)
+        self._place_flow()
+        self._place_rows()
+        return self._compose()
+
+    def _arrange(self, rows: list[list[int]]) -> None:
+        """Everything but the places along the flow, for these rows of ranks."""
+        self.rows = rows
+        self.row_of = {r: k for k, row in enumerate(rows) for r in row}
         self._add_lanes()
         self._order()
         self._spread_exits()
         self._add_side_channels()
         self._place_cross()
-        self._take_rows([sorted(self.ranks)])
-        rows = self._rows()
-        if len(rows) > 1:
-            self._take_rows(rows)
-        self._place_flow()
-        self._place_rows()
-        return self._compose()
+        self._take_courses()
 
     def _side(self, index: int, item_key: str) -> bool:
         """Does the edge enter this item from the side? (Where it only leaves a module, to a
@@ -956,6 +1046,48 @@ class _Level:
         self.items[key] = _Item(key, order, 0.0, DUMMY_CROSS, dummy=True, port=True, rank=rank)
         self.port_of |= dict.fromkeys((index for index, _ in edges), key)
 
+    def _lay_out_groups(self) -> None:
+        """The groups inside, each in the room it has here."""
+        boxes = {it.rank for it in self.items.values() if not self._is_small(it)}
+        room = self._between_gutters() if len(boxes) > 1 else self.room
+        for key, group in self.groups.items():
+            rank = self.items[key].rank
+            item = self.run.child(group, room.beside(self._companions(rank)))
+            item.rank = rank
+            self.items[key] = item
+
+    def _companions(self, rank: int) -> float:
+        """What a group shares its row with, along the flow: what follows it and is too small
+        for a row of its own, and the same before it if the level begins with that. Nothing, if
+        this would take too much of the row."""
+        ranks: dict[int, list[_Item]] = defaultdict(list)
+        for it in self.items.values():
+            ranks[it.rank].append(it)
+        shapes: dict[int, list[str]] = defaultdict(list)
+        for index, a, _ in self.forward:
+            if index in self.run.labels:
+                shapes[self.items[a].rank].append(self.run.labels[index])
+
+        def small(r: int) -> bool:
+            return all(self._is_small(it) for it in ranks[r])
+
+        def taken(r: int, gap: int) -> float:
+            ports = any(all(it.port for it in ranks[side]) for side in (gap, gap + 1))
+            size = max(it.flow_size for it in ranks[r])
+            return size + (PORT_GAP if ports else self.run.gap_beside(shapes[gap]))
+
+        after = takewhile(small, range(rank + 1, len(ranks)))
+        before = list(takewhile(small, range(rank - 1, -1, -1)))
+        if before and before[-1] > 0:  # it can stand with the boxes that come before it
+            before = []
+        company = sum(taken(r, r - 1) for r in after) + sum(taken(r, r) for r in before)
+        return company if company <= COMPANY * self.room.most else 0.0
+
+    def _is_small(self, item: _Item) -> bool:
+        if item.node is None:
+            return item.dummy
+        return self.run.g.node(item.node).category in SMALL
+
     def _pairs(self) -> list[tuple[int, str, str]]:
         """Every link routed at this level: internal edges and port connections."""
         pairs = list(self.forward)
@@ -964,12 +1096,18 @@ class _Level:
         return pairs
 
     def _add_lanes(self) -> None:
+        """A slot for each tensor in every rank it passes on the way to others in its row."""
+        self.items = {k: it for k, it in self.items.items() if it.port or not it.dummy}
         self.nets: dict[Tensor, _Net] = {}
         for index, a, b in self._pairs():
             self.nets.setdefault(self.run.tensor(index), _Net(a)).ends.append((index, b))
         for (node, port), net in self.nets.items():
             source = self.items[net.source]
-            far = max((b for _, b in net.ends), key=lambda b: self.items[b].rank)
+            far = max(
+                (b for _, b in net.ends if self._rows_down(net.source, b) == 0),
+                key=lambda b: self.items[b].rank,
+                default=net.source,
+            )
             for r in range(source.rank + 1, self.items[far].rank):
                 key = net.lane[r] = f"d:{net.source}>{far}:{node}:{port}:{r}"
                 self.items[key] = _Item(
@@ -981,8 +1119,15 @@ class _Level:
         tensor = self.run.tensor(index)
         return (*tensor, "back") if index in self.fed_back else tensor
 
+    def _rows_down(self, a: str, b: str) -> int:
+        """How many rows below ``a`` stands ``b``?"""
+        return self.row_of[self.items[b].rank] - self.row_of[self.items[a].rank]
+
     def _path(self, index: int, a: str, b: str) -> list[str]:
-        """The items an edge passes from ``a`` to ``b``, one per rank."""
+        """The items an edge passes from ``a`` to ``b``: one per rank along a row, none on the
+        way to another row."""
+        if self._rows_down(a, b):
+            return [a, b]
         lane = self.nets[self.run.tensor(index)].lane
         return [a, *(lane[r] for r in range(self.items[a].rank + 1, self.items[b].rank)), b]
 
@@ -1042,8 +1187,14 @@ class _Level:
         the first output stays in the middle, on the line of the box (if there is room)."""
         run, items = self.run, self.items
         place = {k: i for keys in self.ranks.values() for i, k in enumerate(keys)}
+        below = len(items)  # more than any place: what goes down to another row leaves last
         links = [
-            (index, a, "flow_end", place[self._path(index, a, b)[1]])
+            (
+                index,
+                a,
+                "flow_end",
+                below * self._rows_down(a, b) + place[self._path(index, a, b)[1]],
+            )
             for index, a, b in self._pairs()
         ]
         links += [
@@ -1150,7 +1301,7 @@ class _Level:
         """For each item: (neighbour, own offset, neighbour offset) along every link."""
         ups, downs = defaultdict(list), defaultdict(list)
         for index, a, b in self._pairs():
-            if self._side(index, b):
+            if self._side(index, b) or self._rows_down(a, b):
                 continue
             for x, y in pairwise(self._path(index, a, b)):
                 off_x = self._offset(x, index, "out")
@@ -1208,63 +1359,68 @@ class _Level:
         read like lines of text. Top → bottom, the same with ``wrap_height``: a tall network
         stands in columns side by side, like a newspaper's.
 
-        A row may only end where exactly one connection continues into the next row (so a
-        residual block, with its skip alongside, stays whole), and no row may be left nearly
-        empty (e.g. a lone output)."""
+        A row ends where a single tensor goes on, so a residual block, with its skip alongside,
+        stays whole while it fits in a row. A longer one ends wherever it is best, and all the
+        tensors in flight there go on side by side."""
         levels = sorted(self.ranks)
-        width = self.run.room(self.gid)
-        nested = self.gid != ROOT
-        if width is None or len(levels) < 2:
+        if math.isinf(self.room.wrap) or len(levels) < 2:
             return [levels]
-        if nested:  # wrapped inside a frame, the rows get a gutter on both sides
-            width -= 2 * self._gutter()
-        gaps = {r: self._gap(r) for r in levels}
-        total = sum(self.rank_size.values()) + sum(gaps[r] for r in levels[:-1])
-        if total <= width:
+        sizes, gaps = self.rank_size, {r: self._gap(r) for r in levels}
+        if sum(sizes.values()) + sum(gaps[r] for r in levels[:-1]) <= self.room.wrap:
             return [levels]
-        crossing = dict.fromkeys(levels, 0)
-        for a, b in dict.fromkeys((a, b) for _, a, b in self._pairs()):
-            for r in range(self.items[a].rank, self.items[b].rank):
-                crossing[r] += 1
-        cuts = [r for r in levels[:-1] if crossing[r] == 1]
-        chosen = _best_cuts(levels, cuts, self.rank_size, gaps, width)
-        rows, current = [], []
-        for r in levels:
-            current.append(r)
-            if r in chosen:
-                rows.append(current)
-                current = []
-        rows.append(current)
-        return self._no_lone_pills([row for row in rows if row])
+        room = self._between_gutters()
+        ends = _row_ends(levels, self._in_flight(), sizes, gaps, room)
+        chosen = _best_cuts(levels, ends, sizes, gaps, room.wrap, room.most)
+        rows = [[levels[0]]]
+        for before, r in pairwise(levels):
+            if before in chosen:
+                rows.append([])
+            rows[-1].append(r)
+        return self._join_small_rows(rows, gaps, JOIN * room.wrap)
 
-    def _no_lone_pills(self, rows: list[list[int]]) -> list[list[int]]:
-        """A row holding nothing but an input or output pill joins its neighbour, even if
-        that row grows a little longer than the room: a lone ``output`` on a line of its own,
-        with a wire across the page to reach it, reads worse than a slightly longer row."""
+    def _between_gutters(self) -> Room:
+        """The room for rows: wrapped inside a frame, they get a gutter on both sides."""
+        return self.room if self.gid == ROOT else self.room.less(2 * self._gutter())
 
-        def lone(row: list[int]) -> bool:
-            shown = [self.items[k] for r in row for k in self.ranks[r] if not self.items[k].dummy]
-            return bool(shown) and all(
-                it.node is not None and self.run.g.node(it.node).category is OpCategory.IO
-                for it in shown
-            )
+    def _in_flight(self) -> dict[int, int]:
+        """How many tensors go on after each rank where a row can end: not next to the ports,
+        which would then have a row of their own."""
+        ports = {r for r, keys in self.ranks.items() if all(self.items[k].port for k in keys)}
+        flight = dict.fromkeys((r for r in self.ranks if not {r, r + 1} & ports), 0)
+        for net in self.nets.values():
+            last = max(self.items[b].rank for _, b in net.ends)
+            for r in range(self.items[net.source].rank, last):
+                if r in flight:
+                    flight[r] += 1
+        return flight
 
-        merged: list[list[int]] = []
+    def _join_small_rows(
+        self, rows: list[list[int]], gaps: dict[int, float], most: float
+    ) -> list[list[int]]:
+        """A row holding nothing but pills and merge circles joins its neighbour, unless this
+        gets longer than ``most``: a lone ``output`` on a line of its own, with a wire across the
+        page to reach it, reads worse than a slightly longer row."""
+
+        def small(row: list[int]) -> bool:
+            return all(self._is_small(self.items[k]) for r in row for k in self.ranks[r])
+
+        joined: list[list[int]] = []
         for row in rows:
-            if merged and (lone(row) or lone(merged[-1])):
-                merged[-1] = merged[-1] + row
-            else:
-                merged.append(row)
-        return merged
+            if joined and (small(row) or small(joined[-1])):
+                both = joined[-1] + row
+                length = sum(self.rank_size[r] for r in both) + sum(gaps[r] for r in both[:-1])
+                if length <= most:
+                    joined[-1] = both
+                    continue
+            joined.append(row)
+        return joined
 
     # ------------------------------------------------------------------ courses
 
-    def _take_rows(self, rows: list[list[int]]) -> None:
-        """Set the rows, and with them the course of every edge and the tracks of every gap
-        along the rows (those between the rows depend on where these end up)."""
-        self.rows = rows
-        self.row_of = {r: k for k, row in enumerate(rows) for r in row}
-        self.bounds = [self._bounds(row) for row in rows]
+    def _take_courses(self) -> None:
+        """Set the course of every edge and the tracks of every gap along the rows (those
+        between the rows depend on where these end up)."""
+        self.bounds = [self._bounds(row) for row in self.rows]
         self.lead: dict[int, float] = {}  # from a rank to the first track after it, at least
         self.courses = Courses(self._wire)
         self._set_courses()
@@ -1293,29 +1449,35 @@ class _Level:
     def _course(self, index: int, a: str | None, b: str) -> list[Step]:
         """The course of an edge from ``a`` (``None``: a side input, from the border above) to
         ``b``. Along its row it goes from lane to lane. Into another row: down the gap after
-        ``a``, along the space between the rows, and down the gap before ``b``."""
-        target = self.items[b]
-        row = self.row_of[target.rank]
-        steps: list[Step] = []
+        ``a``, along the space between the rows, round any others in between, and down the gap
+        before ``b``."""
+        there = self.row_of[self.items[b].rank]
         if a is None:
-            if row > 0:  # beside the rows above, beyond the wires that turn into the next one
-                steps = [Step(("past", 0), ABOVE, BELOW), Step(("row", row - 1))]
-        else:
-            source, height = self.items[a], self._exit_cross(a, index)
-            here = self.row_of[source.rank]
-            if here == row:
-                if source.rank == target.rank:  # from beside it: out, and back above it
-                    end = self._entry_cross(b, index)
-                    return [Step(("gap", source.rank), height, end, BACK)]
-                for r, k in enumerate(self._path(index, a, b)[1:], source.rank):
-                    end = self._entry_cross(k, index)
-                    steps.append(Step(("gap", r), height, end))
-                    height = end
-                return steps
-            steps = [Step(("gap", source.rank), height, BELOW), Step(("row", here))]
-            for k in range(here + 1, row):  # round the rows in between
-                steps += [Step(("start", k), ABOVE, BELOW), Step(("row", k))]
-        if self._side(index, b) and self._clear_above(b, index):  # straight down to it
+            if there == 0:
+                return self._down_to(b, index, [])
+            # beside the rows above, beyond the wires that turn into the next one
+            around = [Step(("past", "after"), ABOVE, BELOW), Step(("row", there - 1))]
+            return self._down_to(b, index, around)
+        source, height = self.items[a], self._exit_cross(a, index)
+        if source.rank == self.items[b].rank:  # from beside it: out, and back above it
+            return [Step(("gap", source.rank), height, self._entry_cross(b, index), BACK)]
+        here, steps = self.row_of[source.rank], []
+        if here == there:
+            for r, k in enumerate(self._path(index, a, b)[1:], source.rank):
+                end = self._entry_cross(k, index)
+                steps.append(Step(("gap", r), height, end))
+                height = end
+            return steps
+        steps = [Step(("gap", source.rank), height, BELOW), Step(("row", here))]
+        if there > here + 1:  # past the rows in between
+            around = Step(("past", "before"), (here + 1) * ROW, there * ROW, OVER)
+            steps += [around, Step(("row", there - 1))]
+        return self._down_to(b, index, steps)
+
+    def _down_to(self, b: str, index: int, steps: list[Step]) -> list[Step]:
+        """A course that comes to ``b`` from above its row: straight down to it as a side input,
+        if nothing is in the way, or by the gap before it."""
+        if self._side(index, b) and self._clear_above(b, index):
             if steps:
                 steps[-1] = dataclasses.replace(steps[-1], end=self._side_level(b, index))
             return steps
@@ -1396,8 +1558,8 @@ class _Level:
         size = run.theme.font(TextRole.ANNOTATION).size
         for index, a, b in self._pairs():
             label = run.labels.get(index)
-            if not label or self.items[a].rank != r:
-                continue
+            if not label or self.items[a].rank != r or self._rows_down(a, b):
+                continue  # on the way to another row, there is room between the two
             start = self._exit_cross(a, index)
             straight = (
                 self.items[b].rank == r + 1 and abs(start - self._entry_cross(b, index)) < 0.5
@@ -1425,6 +1587,9 @@ class _Level:
         tracks, first = self.courses.tracks, self.courses.first
         starts = [tracks("start", k) for k in range(len(self.rows))]
         before = max((self._gutter() + t.width for t in starts if t.count), default=0.0)
+        past = tracks("past", "before")
+        if past.count:  # outside all that turns into a row
+            before = max(before, self._gutter()) + TRACK + past.width
         self.rank_span: dict[int, tuple[float, float]] = {}
         gaps: dict[int, float] = {}
         ends = []
@@ -1447,12 +1612,13 @@ class _Level:
                     lead = max(lead, self.lead[r])
                 first["gap", r] = stop + shift + (TURN if r == row[-1] else lead)
             first["start", n] = self.rank_span[row[0]][0] - TURN - starts[n].width
-        # beside the rows: the wires turning into the next one, then those going past
+        innermost = min(first["start", n] for n in range(len(self.rows)))
+        first["past", "before"] = innermost - TRACK - past.width
+        # beside the rows: the wires turning into the next one, then the side inputs going past
         turning = [tracks("gap", row[-1]) for row in self.rows]
         outer = max((t.width + TRACK for t in turning if t.count), default=0.0)
-        first["past", 0] = longest + TURN + outer
-        if past := tracks("past", 0).count:
-            outer += TRACK * past
+        first["past", "after"] = longest + TURN + outer
+        outer += TRACK * tracks("past", "after").count
         self.length = longest + (self._gutter() + outer - TRACK if outer else 0.0)
 
     # ------------------------------------------------------------------ rows, one below another
@@ -1472,7 +1638,7 @@ class _Level:
                     self.items[key].cross += shift
             courses.move(("start", k), shift)
             width = courses.tracks("row", k).width
-            gap = self._row_gap(k) + max(width - TRACK, 0.0)
+            gap = self._row_gap(k) + width
             if k + 1 == len(self.rows):  # only feedback runs below the last row
                 gap = BORDER + width + BORDER if courses.tracks("row", k).count else 0.0
             courses.first["row", k] = high + shift + (gap - width) / 2

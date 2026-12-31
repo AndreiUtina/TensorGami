@@ -9,10 +9,24 @@ versions).
 
 ### Added
 
+- `level="auto"` shows as much of a network as is easy to read where the figure goes: with box
+  names of at least 7 pt at a given `width`, 10 pt on a slide, or a figure that fits the screen.
+  Its modules close, innermost first, until that is so; if it helps, the figure is turned, or a
+  U-Net drawn in rows. `fig.level` says what was chosen.
+- Levels between stages and layers: `level="depth 3"` closes the modules three levels deep.
 - The dilation of a convolution in its label: `64, d2`, like `s2` for a stride of 2.
 
 ### Changed
 
+- Rows (top → bottom: columns) can end anywhere. A skip connection that runs along the whole
+  network used to turn wrapping off, so a large network could be 25,000 px wide; now the tensors
+  in flight go on side by side into the next row. A residual block still stays whole if it fits in
+  a row.
+- Frames wrap in the room that the input, the output and the frames around them leave, so that
+  frames inside frames keep to `wrap_width`. So do the residual blocks in a U; one whose levels are
+  far too long for the page is drawn in rows, unless `u_levels` is given.
+- Figures for a slide or a `width` have larger text, most of all in narrow columns, or take less of
+  the page with text of about the same size.
 - Every tensor has a line of its own. Between two columns or rows the wires run side by side,
   8 px apart, and the gap widens when they need more room; only wires that end at the same box
   join on the way there. No wire comes closer than 8 px to the edge of the figure.

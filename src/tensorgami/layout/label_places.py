@@ -48,11 +48,16 @@ def alone(a: Point, b: Point, wires: Iterable[Stretch], apart: float) -> bool:
     )
 
 
-class Surroundings:
-    """What is already in a figure of the given size: boxes, texts, frames, and wires by tensor."""
+def _meet(a: Box, b: Box) -> bool:
+    return a.x < b.right and b.x < a.right and a.y < b.bottom and b.y < a.bottom
 
-    def __init__(self, page: Box) -> None:
-        self._page = page
+
+class Surroundings:
+    """What is already in a figure of the given size: boxes, texts, frames, and wires by tensor.
+    Behind each text is a patch, ``patch`` px larger on every side, that hides what is there."""
+
+    def __init__(self, page: Box, patch: float = 0.0) -> None:
+        self._page, self._patch = page, patch
         self._cells: dict[tuple[int, int], list[Box]] = defaultdict(list)
         #: wires as straight stretches: (line, from, to, tensor), sorted when first needed
         self._level: list[tuple[float, float, float, Hashable]] = []
@@ -101,34 +106,32 @@ class Surroundings:
         parts = [(low, high)]
         return parts + list(pairwise((low, *cuts, high))) if cuts else parts
 
-    def conflicts(self, box: Box, tensor: Hashable) -> tuple[int, int, int, int]:
-        """How many boxes and texts a label of ``tensor`` would cover there (the edge of the
-        page counts as one), and how many lines it would cut: wires of other tensors, its own
-        wires, borders of frames."""
-        page = self._page
-        covered = int(
-            box.x < page.x or box.y < page.y or box.right > page.right or box.bottom > page.bottom
-        )
-        box = box.inflate(-1.0)  # to touch is not to cover
-        for cell in self._cells_of(box):
-            covered += sum(
-                b.x < box.right and box.x < b.right and b.y < box.bottom and box.y < b.bottom
-                for b in self._cells.get(cell, ())
-            )
-        others = own = borders = 0
+    def _through(self, box: Box) -> Iterator[Hashable]:
+        """What the wires and borders that pass through a box carry."""
         for level, (low, high), (start, end) in (
             (True, (box.y, box.bottom), (box.x, box.right)),
             (False, (box.x, box.right), (box.y, box.bottom)),
         ):
             for _, a, b, of in self._lines(level, low, high):
                 if a < end and b > start:
-                    if of is FRAME:
-                        borders += 1
-                    elif of == tensor:
-                        own += 1
-                    else:
-                        others += 1
-        return covered, others, own, borders
+                    yield of
+
+    def conflicts(self, box: Box, tensor: Hashable) -> tuple[int, int, int, int]:
+        """How many boxes and texts a label of ``tensor`` would cover there (the edge of the
+        page counts as one), and how many lines it would cut: wires of other tensors, its own
+        wires, borders of frames. Its patch must not hide the wire of another tensor either, and
+        where it hides the edge of a box, that counts as a border."""
+        page = self._page
+        outside = (
+            box.x < page.x or box.y < page.y or box.right > page.right or box.bottom > page.bottom
+        )
+        text, patch = box.inflate(-1.0), box.inflate(self._patch)  # to touch is not to cover
+        near = {b for cell in self._cells_of(patch) for b in self._cells.get(cell, ())}
+        covered = sum(_meet(b, text) for b in near)
+        edges = sum(_meet(b, patch) for b in near) - covered
+        others = sum(of is not FRAME and of != tensor for of in self._through(patch))
+        cut = list(self._through(text))
+        return covered + outside, others, cut.count(tensor), cut.count(FRAME) + edges
 
 
 @dataclass(frozen=True)
