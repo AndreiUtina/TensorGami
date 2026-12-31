@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 from ir_fixtures import convlstm, residual_cnn
-from layout_checks import check_scene
+from layout_checks import check_scene, routes
 
 from tensorgami.ir import LAYER, ROLE, STEP, UNROLLED, Graph, GraphBuilder
 from tensorgami.layout import Direction, LayoutOptions, layout
@@ -135,6 +135,44 @@ def test_top_to_bottom_turns_the_grid(theme):
     cells = {(n.params[LAYER], n.params[STEP]): nodes[n.id].box for n in grid_nodes(g)}
     assert cells[0, 0].cy == cells[1, 0].cy and cells[0, 0].right < cells[1, 0].x  # layers →
     assert cells[0, 0].bottom < cells[0, 1].y  # time ↓
+
+
+def recurrent(op: str, *read: int) -> Graph:
+    """One recurrent layer over three steps, and a head on each of the outputs that are read:
+    the sequence (0) or a final state (1 and, of an LSTM, 2)."""
+    b = GraphBuilder("m", root_type="M")
+    x = b.input((1, 3, 8), label="x")
+    params = {"hidden_size": 8, "num_layers": 1, "batch_first": True}
+    outputs = [(1, 3, 8), (1, 1, 8), (1, 1, 8)][: 3 if op == "LSTM" else 2]
+    rnn = b.node(op, category=C.RECURRENT, module="rnn", params=params, outputs=outputs)
+    b.edge(x, rnn)
+    for port in read:
+        head = b.node("Linear", category=C.LINEAR, module=f"head{port}", outputs=[(1, 4)])
+        b.edge(rnn, head, source_port=port)
+        b.output(head)
+    return b.build()
+
+
+@pytest.mark.parametrize("direction", list(Direction))
+def test_two_states_that_part_leave_the_cell_side_by_side(theme, direction):
+    """h and c after the last step, each read by a layer of its own."""
+    g = unrolled(recurrent("LSTM", 1, 2))
+    options = LayoutOptions(direction=direction, wrap_width=None, wrap_height=None)
+    scene = layout(g, theme, options)
+    check_scene(scene, g, theme)
+    heads = {n.id for n in g.nodes if n.op == "Linear"}
+    exits = sorted(e.exit_at for e in scene.edges if e.target in heads)
+    assert len(exits) == 2 and exits[1] - exits[0] == 8
+
+
+def test_what_every_step_gives_to_one_layer_joins_on_the_way(theme):
+    g = unrolled(recurrent("GRU", 0))
+    scene = layout(g, theme, LayoutOptions(wrap_width=None, wrap_height=None))
+    check_scene(scene, g, theme)
+    head = next(n.id for n in g.nodes if n.op == "Linear")
+    into = [path for edge, path in routes(scene, theme) if edge.target == head]
+    assert len(into) == 3 and len({path[0].x for path in into}) == 3  # one from every step
+    assert len({path[-2].y for path in into}) == 1  # on one line into the layer
 
 
 def test_hidden_steps_are_marked(theme):

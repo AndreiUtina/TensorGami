@@ -30,6 +30,9 @@ class EdgeRouter:
         last_hop = edge.via[-1] if edge.via else self._center(edge.source)
         start, exit_side = self._attach(edge.source, edge.exit, first_hop)
         end, entry_side = self._attach(edge.target, edge.entry, last_hop)
+        if edge.exit_at and exit_side:
+            along = "dy" if exit_side.is_horizontal else "dx"
+            start = start.offset(**{along: edge.exit_at})
         if edge.via:
             return _distinct([start, *edge.via, end])
         return _distinct([start, *self._elbows(start, exit_side, end, entry_side), end])

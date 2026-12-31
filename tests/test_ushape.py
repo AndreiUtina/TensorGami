@@ -8,7 +8,7 @@ import pytest
 from ir_fixtures import ALL, residual_cnn, unet
 from layout_checks import check_scene, routes
 
-from tensorgami.ir import U_LEVEL, U_SIDE, USHAPE, GraphBuilder
+from tensorgami.ir import U_LEVEL, U_SIDE, USHAPE, Graph, GraphBuilder
 from tensorgami.layout import Direction, LayoutOptions, layout
 from tensorgami.scene import Side
 from tensorgami.style import load_theme
@@ -22,6 +22,51 @@ NO_WRAP = LayoutOptions(wrap_width=None, wrap_height=None)
 
 def folded(levels: int = 3, **options):
     return FoldUShape().apply(simplify(unet(levels, **options), 2))
+
+
+def diffusion_unet(levels: int = 3) -> Graph:
+    """The U-Net of a diffusion model: on every level and at the bottom a residual block, with
+    a shortcut of its own, that also reads the embedded time step."""
+    b = GraphBuilder("diffusion", root_type="DiffusionUNet")
+    x, t = b.input((1, 4, 64, 64), label="x_t"), b.input((1, 1), label="t")
+    hidden = b.node("Linear", category=C.LINEAR, module="time.0", outputs=[(1, 32)])
+    time = b.node("Linear", category=C.LINEAR, module="time.1", outputs=[(1, 32)])
+    b.chain([t, hidden, time])
+
+    def block(name: str, x: str, size: int) -> str:
+        shape = (1, 16, size, size)
+        group = b.group(name, "ResBlock", module=name)
+
+        def node(op: str, category: C, *sources: str) -> str:
+            n = b.node(op, category=category, group=group, outputs=[shape])
+            for source in sources:
+                b.edge(source, n)
+            return n
+
+        first = node("Conv2d", C.CONV, x)
+        shifted = node("add", C.MERGE, first, node("Linear", C.LINEAR, time))
+        second = node("Conv2d", C.CONV, shifted)
+        return node("add", C.MERGE, node("Conv2d", C.CONV, x), second)
+
+    skips = []
+    for k in range(levels):
+        x = block(f"down{k}", x, 64 >> k)
+        skips.append(x)
+        smaller = (1, 16, 32 >> k, 32 >> k)
+        pool = b.node("AvgPool2d", category=C.RESAMPLE, outputs=[smaller])
+        b.edge(x, pool)
+        x = pool
+    x = block("bottom", x, 64 >> levels)
+    for k in reversed(range(levels)):
+        shape = (1, 16, 64 >> k, 64 >> k)
+        up = b.node("Upsample", category=C.RESAMPLE, outputs=[shape])
+        b.edge(x, up)
+        cat = b.node("cat", category=C.MERGE, outputs=[(1, 32, *shape[2:])])
+        b.edge(up, cat)
+        b.edge(skips[k], cat)
+        x = block(f"up{k}", cat, 64 >> k)
+    b.output(x, label="noise")
+    return b.build()
 
 
 def place(graph):
@@ -86,6 +131,85 @@ def test_two_nested_skips_are_not_enough():
     g = simplify(unet(2), 2)
     assert FoldUShape(min_levels=3).apply(g) == g
     assert FoldUShape(min_levels=2).apply(g) != g
+
+
+def test_a_skip_may_have_layers_of_its_own():
+    """U-Net's "copy and crop": the crop stands on the level it belongs to."""
+    b = GraphBuilder("m", root_type="M")
+    x, crops = b.input((1, 1, 64, 64)), []
+
+    def layer(op: str, category: C, size: int, *sources: str) -> str:
+        n = b.node(op, category=category, outputs=[(1, 8, size, size)])
+        for source in sources:
+            b.edge(source, n)
+        return n
+
+    for size in (62, 29, 12):
+        x = layer("Conv2d", C.CONV, size, x)
+        crops.append(layer("Crop", C.RESHAPE, size - 6, x))
+        x = layer("MaxPool2d", C.RESAMPLE, size // 2, x)
+    x = layer("Conv2d", C.CONV, 3, x)
+    for crop in reversed(crops):
+        size = b.get(crop).output_shapes[0][-1]
+        x = layer("Conv2d", C.CONV, size, layer("ConvTranspose2d", C.CONV, size, x))
+        x = layer("cat", C.MERGE, size, crop, x)
+    b.output(x)
+    where = place(FoldUShape().apply(b.build()))
+    assert [where[crop] for crop in crops] == [(0, "enc"), (1, "enc"), (2, "enc")]
+
+
+def test_a_dense_block_is_no_u():
+    """Every layer reads all before it (DenseNet): that nests, too, but into every merge."""
+    b = GraphBuilder("m", root_type="M")
+    outputs = [b.node("Conv2d", category=C.CONV, outputs=[(1, 8, 16, 16)])]
+    b.edge(b.input((1, 3, 16, 16)), outputs[0])
+    for _ in range(6):
+        cat = b.node("cat", category=C.MERGE, outputs=[(1, 8, 16, 16)])
+        for output in outputs:
+            b.edge(output, cat)
+        outputs.append(b.node("Conv2d", category=C.CONV, outputs=[(1, 8, 16, 16)]))
+        b.edge(cat, outputs[-1])
+    b.output(outputs[-1])
+    g = simplify(b.build(), 2)
+    assert FoldUShape().apply(g) == g
+
+
+def test_the_shortcut_of_a_block_is_no_level():
+    """The residual block at the bottom of a diffusion model's U, inside all its skips."""
+    g = FoldUShape().apply(simplify(diffusion_unet(3), 2))
+    where = place(g)
+    assert {level for level, _ in where.values()} == {0, 1, 2, 3}
+    assert {where[n.id] for n in g.nodes_under("bottom")} == {(3, "bottom")}
+
+
+def test_residual_blocks_keep_their_frames_in_the_u():
+    """More than a chain of layers: without its frame, nobody could tell what a shortcut
+    goes around. Blocks that are a chain show as levels only (U-Net's double convolutions)."""
+    g = FoldUShape().apply(simplify(diffusion_unet(3), 2))
+    (u,) = [x for x in g.groups if x.type_name == USHAPE]
+    blocks = ["down0", "down1", "down2", "bottom", "up2", "up1", "up0"]
+    assert [x.id for x in g.groups if x.parent == u.id] == blocks
+
+
+def test_what_every_level_reads_stays_before_the_u(theme):
+    """The time step of a diffusion model and its embedding are no part of the encoder."""
+    g = FoldUShape().apply(simplify(diffusion_unet(3), 2))
+    where = place(g)
+    embedding = [n.id for n in g.nodes if n.module.startswith("time")]
+    assert len(embedding) == 2 and not where.keys() & set(embedding)
+    scene = layout(g, theme, NO_WRAP)
+    boxes = {n.id: n.box for n in scene.nodes}
+    assert max(boxes[n].right for n in embedding) < min(boxes[n].x for n in where)
+
+
+@pytest.mark.parametrize("style", ["default", "origami"])
+@pytest.mark.parametrize("direction", list(Direction))
+def test_a_u_of_residual_blocks_keeps_the_invariants(style, direction):
+    """Two wires into the first block, and one more from outside into every other one."""
+    theme = load_theme(style)
+    g = FoldUShape().apply(simplify(diffusion_unet(4), 2))
+    scene = layout(g, theme, LayoutOptions(direction=direction, wrap_width=None, wrap_height=None))
+    check_scene(scene, g, theme)
 
 
 @pytest.mark.parametrize("direction", list(Direction))

@@ -264,12 +264,12 @@
     <text x="162.59" y="400.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#94989e">256×13×13</text>
     <rect x="138" y="731.1" width="24.16" height="14.8" rx="2" fill="#0d1117"/>
     <text x="150.08" y="741.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#94989e">4096</text>
-    <rect x="138" y="58.1" width="49.18" height="14.8" rx="2" fill="#0d1117"/>
-    <text x="162.59" y="68.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#94989e">3×224×224</text>
+    <rect x="138" y="44.1" width="49.18" height="14.8" rx="2" fill="#0d1117"/>
+    <text x="162.59" y="54.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#94989e">3×224×224</text>
     <rect x="138" y="496.1" width="39.1" height="14.8" rx="2" fill="#0d1117"/>
     <text x="157.55" y="506.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#94989e">256×6×6</text>
-    <rect x="138" y="616.1" width="24.16" height="14.8" rx="2" fill="#0d1117"/>
-    <text x="150.08" y="626.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#94989e">9216</text>
+    <rect x="138" y="602.1" width="24.16" height="14.8" rx="2" fill="#0d1117"/>
+    <text x="150.08" y="612.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#94989e">9216</text>
     <rect x="138" y="837.1" width="24.16" height="14.8" rx="2" fill="#0d1117"/>
     <text x="150.08" y="847.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#94989e">1000</text>
     <text x="54" y="920.5" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#ccced2">Input / output</text>

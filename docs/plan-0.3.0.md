@@ -9,7 +9,7 @@ Status: ✅ done · 🔶 waiting on user · ⬜ not started (as in the [roadmap]
 | # | Improvement | Goal | Size | Status |
 |---|---|---|---|---|
 | 1 | [Fold only true copies](#1-fold-only-true-copies) | complex and unusual networks | S | ✅ |
-| 2 | [One track per tensor](#2-one-track-per-tensor) | visual quality, complex networks | L | ⬜ |
+| 2 | [One track per tensor](#2-one-track-per-tensor) | visual quality, complex networks | L | ✅ |
 | 3 | [Fit any network on the page](#3-fit-any-network-on-the-page) | complex networks, visual quality | L | ⬜ |
 | 4 | [Fold parallel branches and loops](#4-fold-parallel-branches-and-loops) | complex networks | M | ⬜ |
 | 5 | [Hide the bookkeeping](#5-hide-the-bookkeeping) | complex and unusual networks | M | ⬜ |
@@ -62,15 +62,30 @@ skips those 14.
 
 ### 2. One track per tensor
 
-- **Today:** wires of different tensors can share one vertical line. In the graph network's figure
-  this makes the two inputs look swapped. In four test networks (diffusion U-Net, DenseNet-121, T5,
-  Mixtral) a wire runs through a box, and in 17 of the 35 default gallery figures one runs within
-  8 px of the image border. In vertical and `origami` U-Nets, shape labels cover box names.
-- **Change:** each tensor gets its own track between two columns, the gap widens to hold them and
-  their labels, and wires keep clear of boxes and of the border.
-- **Files:** `layout/layered.py`, `layout/ushape.py`, new rules in `tests/layout_checks.py`
-- **Done when:** the test networks and the gallery have no shared tracks, no wire through a box, no
-  label on a box and no wire within 8 px of the border.
+- **Before:** wires of different tensors could share one vertical line. In the graph network's
+  figure this made the two inputs look swapped. In four test networks (diffusion U-Net,
+  DenseNet-121, T5, Mixtral) a wire ran through a box, and in 17 of the 35 default gallery figures
+  one ran within 8 px of the image border. In vertical and `origami` U-Nets, shape labels covered
+  box names.
+- **Change:** each tensor gets its own track between two columns or rows, the gap widens to hold
+  them, and wires keep clear of boxes and of the border. Shapes look for a free place beside their
+  wire.
+- **Found on the way, and fixed too:**
+  - DenseNet's dense blocks were taken for a U with 13 levels, and RealNVP's coupling layers for
+    one, too. A diffusion U-Net lost the frames of its residual blocks, and its time step became a
+    part of the encoder.
+  - Several outputs of one box all left it at the same point.
+  - The state that a loop feeds back, and the arrows from a loss, could run through boxes: the
+    first in 260 of 600 random loops.
+  - The stage level could stop with an error (since package 1) when only one of several equal
+    blocks hands out a tensor from inside.
+- **Files:** new `layout/tracks.py`, `layout/label_places.py` and `layout/training.py`; the layouts
+  (`layered.py`, `ushape.py`, `unrolled.py`), `transforms/ushape.py`, `transforms/base.py`,
+  `scene.py`, `render/`
+- **Result:** none of these flaws is left in the gallery, the classics and the test networks, in
+  both directions and in `origami` (379 layouts). New rules in `tests/layout_checks.py` keep it that
+  way, also for networks made up at random. In the default gallery 27 of 35 figures change: in 4 of
+  them boxes move, in the others only wires, shapes or the margin.
 - **Commit:** `give each tensor its own wire track`
 
 ### 3. Fit any network on the page
@@ -139,14 +154,19 @@ skips those 14.
 ### 8. Sharper drawing
 
 - **Today:** the patch behind a wire label touches 98 of 563 arrowheads in the default gallery
-  (bounding-box estimate), and keeps the page colour on a grey frame. Wires turn at hard corners.
-  Pill ends are true arcs in SVG but not in PNG and PDF. PDFs embed Type 3 fonts, which some paper
-  submission systems reject.
-- **Change:** patches match their frame and spare arrowheads; bends are rounded, by an amount each
-  style sets; PNG and PDF use true arcs; PDFs embed TrueType fonts.
-- **Files:** `render/edges.py`, `render/mpl.py`, `render/svg.py`, `api/figure.py`, the style files
-- **Done when:** no patch touches an arrowhead, corners match in all three formats, and saved PDFs
-  hold no Type 3 font. (Tried: the font setting works; a test PDF grew from 21 to 42 kB.)
+  (bounding-box estimate), and keeps the page colour on a grey frame. Wires turn at hard corners,
+  and make a step of a few pixels where two neighbours differ in height (in 16 of 75 figures). A
+  tensor with several targets is painted once for each, so the way they share looks bolder. In
+  vertical figures the wire into a frame often passes behind its title. Pill ends are true arcs in
+  SVG but not in PNG and PDF. PDFs embed Type 3 fonts, which some paper submission systems reject.
+- **Change:** patches match their frame and spare arrowheads; neighbours line up, so that the wire
+  between them is straight; bends are rounded, by an amount each style sets; a tensor is painted
+  once; PNG and PDF use true arcs; PDFs embed TrueType fonts.
+- **Files:** `layout/layered.py`, `render/edges.py`, `render/mpl.py`, `render/svg.py`,
+  `api/figure.py`, the style files
+- **Done when:** no patch touches an arrowhead, no wire makes a step of less than 8 px, corners
+  match in all three formats, and saved PDFs hold no Type 3 font. (Tried: the font setting works; a
+  test PDF grew from 21 to 42 kB.)
 - **Commit:** `sharper drawing and truetype pdfs`
 
 ### 9. Plot style

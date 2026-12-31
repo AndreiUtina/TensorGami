@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import dataclasses
+from itertools import pairwise
 
 import pytest
 from ir_fixtures import ALL, convlstm, residual_cnn, transformer
-from layout_checks import check_scene, routes
+from layout_checks import check_scene, inside, routes
 
-from tensorgami.ir import GraphBuilder, Node
+from tensorgami.ir import GraphBuilder, Node, RepeatKind, invocation_id
 from tensorgami.layout import Direction, Labeler, LayeredLayout, LayoutOptions, layout
 from tensorgami.render import render_svg
+from tensorgami.scene import Box, Side
 from tensorgami.style import Shape
 from tensorgami.transforms import simplify
 from tensorgami.vocabulary import EdgeKind
@@ -698,3 +700,221 @@ def test_no_second_row_just_for_a_lone_pill():
     sizes = {0: 64.0, 1: 1000.0, 2: 72.0}
     gaps = {0: 48.0, 1: 48.0, 2: 48.0}
     assert _best_cuts([0, 1, 2], [0, 1], sizes, gaps, 1100) == []
+
+
+# --------------------------------------------------------------------------- a track per tensor
+
+
+def _turns(scene, theme, source) -> set[float]:
+    """Where the wires of one box run up or down: the x of these stretches."""
+    return {
+        round(p.x, 1)
+        for edge, path in routes(scene, theme)
+        if edge.source == source
+        for p, q in pairwise(path)
+        if abs(p.y - q.y) > 1
+    }
+
+
+def test_two_tensors_never_share_a_line(theme):
+    """x goes to both layers, y only to the first. On one line in the gap before them, y would
+    seem to go to both."""
+    b = GraphBuilder()
+    x, y = b.input((1, 8), label="x"), b.input((1, 4), label="y")
+    first, second = (b.node("Linear", category=C.LINEAR, outputs=[(1, 8)]) for _ in range(2))
+    merge = b.node("cat", category=C.MERGE, outputs=[(1, 16)])
+    for a, c in ((x, first), (y, first), (x, second), (first, merge), (second, merge)):
+        b.edge(a, c)
+    b.output(merge)
+    graph = b.build()
+    scene = layout(graph, theme, NO_WRAP)
+    check_scene(scene, graph, theme)
+    lines = {source: _turns(scene, theme, source) for source in (x, y, first, second)}
+    assert len(lines[x]) == len(lines[y]) == 1 and lines[x] != lines[y]
+    assert lines[first] == lines[second]  # these two end at one box, and go nowhere else
+
+
+def test_the_gap_widens_for_its_tracks(theme):
+    def gap(crossing: int) -> float:
+        """Between two columns of ``crossing`` boxes, each wired to the opposite one."""
+        b = GraphBuilder()
+        x = b.input((1, 8))
+        columns = [
+            [b.node("Linear", category=C.LINEAR, outputs=[(1, 8)]) for _ in range(crossing)]
+            for _ in range(2)
+        ]
+        merge = b.node("cat", category=C.MERGE, outputs=[(1, 8 * crossing)])
+        for first, second in zip(columns[0], columns[1], strict=True):
+            b.edge(x, first)
+            b.edge(second, merge)
+        for first in columns[0]:
+            for second in columns[1]:
+                b.edge(first, second)
+        b.output(merge)
+        graph = b.build()
+        scene = layout(graph, theme, NO_WRAP)
+        check_scene(scene, graph, theme)
+        boxes = {n.id: n.box for n in scene.nodes}
+        return boxes[columns[1][0]].x - boxes[columns[0][0]].right
+
+    assert gap(2) < gap(6) < gap(9)
+
+
+@pytest.mark.parametrize("direction", list(Direction))
+def test_the_outputs_of_a_box_leave_it_side_by_side(theme, direction):
+    b = GraphBuilder()
+    x = b.input((1, 8))
+    lstm = b.node("LSTM", category=C.RECURRENT, outputs=[(1, 8), (1, 4), (1, 2)])
+    b.edge(x, lstm)
+    for port in range(3):
+        head = b.node("Linear", category=C.LINEAR, outputs=[(1, 4)])
+        b.edge(lstm, head, source_port=port)
+        b.output(head)
+    graph = b.build()
+    scene = layout(graph, theme, dataclasses.replace(NO_WRAP, direction=direction))
+    check_scene(scene, graph, theme)
+    port = {e.target: e.source_port for e in graph.edges}
+    leaving = {port[e.target]: e.exit_at for e in scene.edges if e.source == lstm}
+    assert [leaving[1] - leaving[0], leaving[2] - leaving[1]] == [8, 8]  # in their order
+    if direction is Direction.TOP_BOTTOM:  # here the box is wide enough:
+        assert leaving[0] == 0  # the first one stays in the middle, on the line of the box
+
+
+def test_a_box_has_room_for_all_its_outputs(theme):
+    b = GraphBuilder()
+    x = b.input((1, 90))
+    split = b.node("split", category=C.RESHAPE, outputs=[(1, 10)] * 9)
+    b.edge(x, split)
+    merge = b.node("cat", category=C.MERGE, outputs=[(1, 90)])
+    for port in range(9):
+        head = b.node("Linear", category=C.LINEAR, outputs=[(1, 10)])
+        b.edge(split, head, source_port=port)
+        b.edge(head, merge)
+    b.output(merge)
+    graph = b.build()
+    scene = layout(graph, theme, NO_WRAP)
+    check_scene(scene, graph, theme)
+    box = next(n.box for n in scene.nodes if n.id == split)
+    exits = sorted(e.exit_at for e in scene.edges if e.source == split)
+    assert [q - p for p, q in pairwise(exits)] == [8] * 8
+    assert -box.h / 2 < exits[0] and exits[-1] < box.h / 2
+
+
+def test_outputs_that_go_to_the_same_places_share_a_line(theme):
+    """The two final states of an LSTM, both into the decoder: one wire that names both."""
+    b = GraphBuilder()
+    x = b.input((1, 8))
+    encoder = b.node("LSTM", category=C.RECURRENT, outputs=[(1, 8), (1, 4), (1, 2)])
+    decoder = b.node("LSTM", category=C.RECURRENT, outputs=[(1, 8)])
+    b.edge(x, encoder)
+    for port in range(1, 3):
+        b.edge(encoder, decoder, source_port=port)
+    b.output(decoder)
+    graph = b.build()
+    scene = layout(graph, theme, NO_WRAP)
+    check_scene(scene, graph, theme)
+    states = [e for e in scene.edges if e.source == encoder]
+    assert {e.exit_at for e in states} == {0.0} and [e.label for e in states] == ["4, 2", ""]
+
+
+# --------------------------------------------------------------------------- feedback
+
+
+def _refinement(steps: int = 3, layers: int = 1):
+    """A hidden state and an estimate, both improved again and again by one module (RAFT)."""
+    b = GraphBuilder("refine", root_type="Refinement")
+    features = b.input((1, 8), label="features")
+    state, estimate = (
+        b.node("zeros", category=C.TENSOR, label=label, outputs=[(1, size)])
+        for label, size in (("h0", 8), ("y0", 2))
+    )
+    names = [invocation_id("update", t) for t in range(steps)]
+    for t, name in enumerate(names):
+        group = b.group(name, "Update", module="update", call_index=t)
+
+        def layer(op, category, size, *sources, group=group, t=t):
+            n = b.node(op, category=category, group=group, call_index=t, outputs=[(1, size)])
+            for source in sources:
+                b.edge(source, n)
+            return n
+
+        mixed = layer("cat", C.MERGE, 18, features, state, estimate)
+        for _ in range(layers):
+            mixed = layer("Linear", C.LINEAR, 8, mixed)
+        gate, candidate = (layer("Linear", C.LINEAR, 8, mixed) for _ in range(2))
+        kept = layer("mul", C.MERGE, 8, gate, state)  # a box stands below: 1 - gate
+        rest = layer("rsub", C.OTHER, 8, gate)
+        state = layer("add", C.MERGE, 8, kept, layer("mul", C.MERGE, 8, rest, candidate))
+        change = layer("Linear", C.LINEAR, 2, state)
+        estimate = layer("add", C.MERGE, 2, estimate, change)
+    b.output(estimate)
+    b.repeat(names, RepeatKind.TIME, repeat_id="updates")
+    return simplify(b.build(), 2)
+
+
+@pytest.mark.parametrize("direction", list(Direction))
+def test_what_a_loop_feeds_back_runs_past_its_layers(theme, direction):
+    graph = _refinement()
+    assert graph.group("update").count == 3
+    scene = layout(graph, theme, dataclasses.replace(NO_WRAP, direction=direction))
+    check_scene(scene, graph, theme)  # in particular: through no box, and each on its own line
+    order = {n.id: i for i, n in enumerate(graph.nodes)}
+    (frame,) = [g.box for g in scene.groups if g.id == "update"]
+    back = [
+        path
+        for edge, path in routes(scene, theme)
+        if edge.kind is EdgeKind.STATE and order.get(edge.source, 0) > order.get(edge.target, 99)
+    ]
+    assert len(back) == 3  # both to the start of the next pass, the state to its gate as well
+    assert all(inside(Box(p.x, p.y, 0, 0), frame) for path in back for p in path)
+
+
+def test_a_loop_too_long_for_the_page_wraps_with_its_feedback(theme):
+    graph = _refinement(layers=9)
+    scene = layout(graph, theme, LayoutOptions(wrap_width=700))
+    linear = {n.id for n in graph.nodes if n.op == "Linear"}
+    assert len(_rows(scene, linear)) >= 2
+    check_scene(scene, graph, theme)
+
+
+# --------------------------------------------------------------------------- beside the rows
+
+
+def test_a_side_input_passes_the_rows_above_the_one_it_enters(theme):
+    """The encoder's output into the last layer of a decoder that wraps: beside the rows
+    before, not through them."""
+    b = GraphBuilder("seq2seq", root_type="Seq2Seq")
+    source, target = b.input((1, 8), label="source"), b.input((1, 8), label="target")
+    encoder = b.group("encoder", "Encoder", module="encoder")
+    decoder = b.group("decoder", "Decoder", module="decoder")
+    layers = [
+        b.node("Linear", category=C.LINEAR, group=group, outputs=[(1, 8)])
+        for group in (encoder, encoder, *[decoder] * 10)
+    ]
+    b.chain([source, *layers[:2]])
+    b.chain([target, *layers[2:]])
+    b.edge(layers[1], layers[10])
+    b.output(layers[-1])
+    graph = b.build()
+    scene = layout(graph, theme, LayoutOptions(wrap_width=700))
+    check_scene(scene, graph, theme)
+    rows = _rows(scene, set(layers[2:]))
+    boxes = {n.id: n.box for n in scene.nodes}
+    assert len(rows) == 2 and boxes[layers[10]].cy == max(rows)
+    side = next(e for e in scene.edges if e.source == layers[1])
+    assert side.entry is Side.TOP
+    first_row = [b for k, b in boxes.items() if k in layers[2:] and b.cy == min(rows)]
+    assert max(p.x for p in side.via) > max(box.right for box in first_row)
+
+
+@pytest.mark.parametrize("direction", list(Direction))
+def test_wires_keep_off_the_border_of_the_figure(theme, direction):
+    """Also those that turn into the next row, beside the longest one."""
+    graph = _framed_chain(24)
+    options = LayoutOptions(direction=direction, wrap_width=700, wrap_height=700, legend=False)
+    scene = layout(graph, theme, options)
+    check_scene(scene, graph, theme)
+    ends = [(p.x, p.y) for _, path in routes(scene, theme) for p in path]
+    assert min(min(p) for p in ends) >= 8
+    assert max(x for x, _ in ends) <= scene.width - 8
+    assert max(y for _, y in ends) <= scene.height - 8

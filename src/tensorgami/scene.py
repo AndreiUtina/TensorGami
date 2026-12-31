@@ -87,13 +87,13 @@ class Box:
     def center(self) -> Point:
         return Point(self.cx, self.cy)
 
-    def anchor(self, side: Side) -> Point:
-        """Midpoint of one side."""
+    def anchor(self, side: Side, at: float = 0.0) -> Point:
+        """The middle of one side, or a point ``at`` further along it (down or right)."""
         return {
-            Side.LEFT: Point(self.x, self.cy),
-            Side.RIGHT: Point(self.right, self.cy),
-            Side.TOP: Point(self.cx, self.y),
-            Side.BOTTOM: Point(self.cx, self.bottom),
+            Side.LEFT: Point(self.x, self.cy + at),
+            Side.RIGHT: Point(self.right, self.cy + at),
+            Side.TOP: Point(self.cx + at, self.y),
+            Side.BOTTOM: Point(self.cx + at, self.bottom),
         }[side]
 
     def facing(self, target: Point) -> Side:
@@ -149,7 +149,8 @@ class Edge:
 
     ``exit``/``entry`` pick the sides of the source/target nodes (default: facing each
     other); ``label`` is usually a tensor shape; ``delay`` draws the one-step-delay marker of
-    folded recurrent diagrams.
+    folded recurrent diagrams. ``exit_at`` is how far from the middle of its side the edge
+    leaves the source node, where that side has more than one wire.
     """
 
     source: Endpoint
@@ -162,6 +163,7 @@ class Edge:
     label_at: Point | None = None
     delay: bool = False
     label_upright: bool = False  # the label reads bottom → top (beside upright boxes)
+    exit_at: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,11 +270,13 @@ class Scene:
         dx, dy = (width - self.width) / 2, (height - self.height) / 2
         canvas = Scene(width, height, self.title, self.description)
         for item in (*self.nodes, *self.groups, *self.edges, *self.notes):
-            canvas.add(_shifted(item, dx, dy))
+            canvas.add(shifted(item, dx, dy))
         return canvas
 
 
-def _shifted(item: SceneItem, dx: float, dy: float) -> SceneItem:
+def shifted(item: SceneItem, dx: float, dy: float) -> SceneItem:
+    """The same item, moved."""
+
     def move(point: Point) -> Point:
         return point.offset(dx, dy)
 

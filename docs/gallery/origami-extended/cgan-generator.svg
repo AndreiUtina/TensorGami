@@ -155,8 +155,8 @@
     <text x="195.04" y="100.9" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#5b616b">10</text>
     <rect x="120" y="148.1" width="14.08" height="14.8" rx="2" fill="#ffffff"/>
     <text x="127.04" y="158.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#5b616b">26</text>
-    <rect x="120" y="215.1" width="24.16" height="14.8" rx="2" fill="#ffffff"/>
-    <text x="132.08" y="225.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#5b616b">1024</text>
+    <rect x="120" y="201.1" width="24.16" height="14.8" rx="2" fill="#ffffff"/>
+    <text x="132.08" y="211.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#5b616b">1024</text>
     <rect x="120" y="388.1" width="39.1" height="14.8" rx="2" fill="#ffffff"/>
     <text x="139.55" y="398.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#5b616b">1×16×16</text>
     <text x="54" y="471.5" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#374151">Input / output</text>
