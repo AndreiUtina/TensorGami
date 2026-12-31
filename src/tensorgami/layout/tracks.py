@@ -26,6 +26,7 @@ TRACK = 8.0  # between neighbouring tracks
 CLEAR = 6.0  # ends closer than this would look like one line
 STRAIGHT = 0.5  # a smaller change of height is none
 ABOVE, BELOW = -math.inf, math.inf  # where a wire leaves a gap for the one between two rows
+ROW = 1e6  # times its number, a row in a channel beside several rows: "heights" never drawn
 
 Channel = tuple[str, Hashable]  # ("row", …): between two rows; any other: a gap along a row
 Sides = tuple[str, str]  # on which sides of a channel a wire comes in and goes out
@@ -252,8 +253,9 @@ def _ordered(lines: list[_Line]) -> list[_Line]:
 @dataclass(frozen=True)
 class Step:
     """One turn on the course of an edge: the channel where it turns, and where it comes in and
-    goes out. In a gap along a row these are heights, or ``ABOVE`` and ``BELOW`` the row;
-    between two rows, positions along them (``None``: at its track in the gap before or after)."""
+    goes out. In a gap along a row these are heights, or ``ABOVE`` and ``BELOW`` the row; on the
+    way past several rows, the first one and the one after the last (times ``ROW``); between two
+    rows, positions along them (``None``: at its track in the gap before or after)."""
 
     channel: Channel
     start: float | None = None
@@ -345,7 +347,7 @@ class Courses:
         course = (
             corner for n in range(len(self.steps[index])) for corner in self._corners(index, n)
         )
-        return [(flow, cross) for flow, cross in course if not math.isinf(cross)]
+        return [(flow, cross) for flow, cross in course if abs(cross) < ROW]
 
 
 _NONE = Tracks()

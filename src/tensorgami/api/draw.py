@@ -11,12 +11,12 @@ from typing import TYPE_CHECKING, Any
 
 from tensorgami.api.annotations import Annotation, Input, Loss, Note
 from tensorgami.api.figure import Figure
-from tensorgami.api.fit import check_fit, document, fit_to_page
+from tensorgami.api.fit import AUTO, Drawn, check_fit, document, fit_to_page, fit_to_screen
 from tensorgami.ir import Graph
 from tensorgami.ir.activations import ActivationStore, resolve
 from tensorgami.layout import LayoutOptions
 from tensorgami.style import DEFAULT_STYLE, Theme, load_style
-from tensorgami.transforms import Level
+from tensorgami.transforms import Depth, Level
 from tensorgami.transforms.annotate import add_input, add_loss, add_note, compose, link
 from tensorgami.views import get_view
 
@@ -47,7 +47,7 @@ def draw(
     model: nn.Module | Mapping[str, nn.Module],
     example_input: Any,
     *,
-    level: int | str = Level.LAYERS,
+    level: int | str | Depth = Level.LAYERS,
     view: str = "auto",
     style: str | Path | Theme = DEFAULT_STYLE,
     variant: str | Sequence[str] | None = None,
@@ -74,12 +74,17 @@ def draw(
             arguments, or a dict of keyword arguments. Include the batch dimension.
         level: the detail, by number or name: 0 ``"system"`` (one box), 1 ``"stages"`` (the
             model's direct sub-modules), 2 ``"layers"`` (default), 3 ``"operators"``
-            (everything traced), 4 ``"cells"``.
+            (everything traced), 4 ``"cells"``. Between stages and layers, ``"depth 3"`` draws
+            every module three levels deep as one box. ``"auto"`` shows as much as is easy to
+            read where the figure goes: with box names of at least 7 pt at a given ``width``,
+            10 pt on a slide, or else in a figure that fits the screen. For that it closes the
+            modules, innermost first; it may also turn the figure, unless ``direction`` or a
+            wrap length is given, or draw a U-Net in rows. ``fig.level`` says what it chose.
         view: ``"block"`` (boxes and wires), ``"unrolled"`` (recurrence as a time × layer
             grid, with per-step inputs x_t), ``"volume"`` (CNN layers as tensor volumes),
             ``"cell"`` (the recurrent cells drawn as their gates), or ``"auto"`` (default:
-            unrolled when a module is called step after step with state passed along, block
-            otherwise).
+            unrolled when modules are called step after step with state passed along, block
+            otherwise, also if a step does more than call them).
         style: a built-in style (``"default"``, ``"origami"``, ``"origami-extended"``), the
             path of a ``.toml`` style, or a loaded :class:`~tensorgami.style.Theme`.
         variant: the style recoloured for where the figure goes: ``"dark"`` (a dark
@@ -140,29 +145,38 @@ def draw(
     page = check_fit(fit) if fit is not None else None
     if width is not None:
         page = document(width, height)
-    given = set(layout_options)
     if direction is not None:
         layout_options["direction"] = direction
     options = LayoutOptions.for_style(theme, **layout_options)
-    level = Level.parse(level)
+    auto = isinstance(level, str) and level.lower() == AUTO
+    level = AUTO if auto else Level.parse(level)
     chosen = get_view(view)
 
     traced, stores = _capture(model, example_input, overrides, activations)
     graph = _annotate(traced, links, annotations)
-    fitted = None
     if page is not None:
-        shown, scene, theme, fitted = fit_to_page(
-            page, graph, theme, chosen, level=level, options=options, fixed=given
+        drawn = fit_to_page(
+            page, graph, theme, chosen, level=level, options=options, fixed=set(layout_options)
         )
+    elif auto:
+        drawn = fit_to_screen(graph, theme, chosen, options=options)
     else:
         shown, scene = chosen.draw(graph, theme, level=level, options=options)
-    found = resolve(stores, shown) if activations else None
+        drawn = Drawn(shown, scene, theme, level)
+    found = resolve(stores, drawn.graph) if activations else None
     if activations and not found:
         warnings.warn(
             "activations=True: no values to show (a model on the meta device has none)",
             stacklevel=2,
         )
-    return Figure(scene, theme, shown, fitted=fitted, activations=found)
+    return Figure(
+        drawn.scene,
+        drawn.theme,
+        drawn.graph,
+        level=drawn.level.name.lower(),
+        fitted=drawn.fitted,
+        activations=found,
+    )
 
 
 def _capture(

@@ -114,10 +114,10 @@
     </g>
   </g>
   <g class="tg-labels">
-    <rect x="279.91" y="7.25" width="25.18" height="17.5" rx="8.75" fill="#ffffff" stroke="#2a2a2a" stroke-width="0.75" stroke-linejoin="round"/>
-    <text x="292.5" y="19.32" font-family="'Helvetica Neue', 'Helvetica', 'Arial', 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="9.5" font-weight="700" text-anchor="middle" fill="#2a2a2a">×3</text>
-    <rect x="495.01" y="7.25" width="25.18" height="17.5" rx="8.75" fill="#ffffff" stroke="#2a2a2a" stroke-width="0.75" stroke-linejoin="round"/>
-    <text x="507.6" y="19.32" font-family="'Helvetica Neue', 'Helvetica', 'Arial', 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="9.5" font-weight="700" text-anchor="middle" fill="#2a2a2a">×3</text>
+    <rect x="251.72" y="7.25" width="53.37" height="17.5" rx="8.75" fill="#ffffff" stroke="#2a2a2a" stroke-width="0.75" stroke-linejoin="round"/>
+    <text x="278.4" y="19.32" font-family="'Helvetica Neue', 'Helvetica', 'Arial', 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="9.5" font-weight="700" text-anchor="middle" fill="#2a2a2a">×3 steps</text>
+    <rect x="466.82" y="7.25" width="53.37" height="17.5" rx="8.75" fill="#ffffff" stroke="#2a2a2a" stroke-width="0.75" stroke-linejoin="round"/>
+    <text x="493.5" y="19.32" font-family="'Helvetica Neue', 'Helvetica', 'Arial', 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="9.5" font-weight="700" text-anchor="middle" fill="#2a2a2a">×3 steps</text>
     <rect x="90.5" y="63.6" width="50.09" height="15.8" rx="2" fill="#ffffff"/>
     <text x="115.55" y="74.65" font-family="'Helvetica Neue', 'Helvetica', 'Arial', 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#3a3a3a">3×1×16×16</text>
     <rect x="310.59" y="63.6" width="40.1" height="15.8" rx="2" fill="#ffffff"/>

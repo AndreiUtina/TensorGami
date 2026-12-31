@@ -232,8 +232,8 @@
     <text x="92.5" y="18.59" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" transform="rotate(-90 92.5 15.44)" text-anchor="middle" fill="#5b616b">784</text>
     <rect x="161.1" y="117.92" width="14.8" height="14.08" rx="2" fill="#ffffff"/>
     <text x="168.5" y="128.11" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" transform="rotate(-90 168.5 124.96)" text-anchor="middle" fill="#5b616b">64</text>
-    <rect x="238.1" y="305.92" width="14.8" height="14.08" rx="2" fill="#ffffff"/>
-    <text x="245.5" y="316.11" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" transform="rotate(-90 245.5 312.96)" text-anchor="middle" fill="#5b616b">16</text>
+    <rect x="212.1" y="305.92" width="14.8" height="14.08" rx="2" fill="#ffffff"/>
+    <text x="219.5" y="316.11" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" transform="rotate(-90 219.5 312.96)" text-anchor="middle" fill="#5b616b">16</text>
     <rect x="293.1" y="117.92" width="14.8" height="14.08" rx="2" fill="#ffffff"/>
     <text x="300.5" y="128.11" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" transform="rotate(-90 300.5 124.96)" text-anchor="middle" fill="#5b616b">16</text>
     <rect x="557.1" y="235.63" width="14.8" height="19.12" rx="2" fill="#ffffff"/>

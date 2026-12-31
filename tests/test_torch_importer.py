@@ -261,6 +261,69 @@ def test_bare_leaf_module_and_in_place_ops():
     assert g.predecessors(ops(g, "ReLU")[0].id) == (add,)
 
 
+def test_functions_with_two_meanings_are_told_apart():
+    """How many entries a mask picks depends on its values, but not what an index picks."""
+
+    class Picks(nn.Module):
+        def forward(self, x):
+            mask = x[:, 0] > 0
+            picked, taken = x[mask], x[torch.tensor([0, 2])]
+            found = torch.where(mask)[0]
+            chosen = torch.where(mask, 1.0, -1.0)
+            return picked, taken, found, chosen, x[None, mask], mask.nonzero()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UnclassifiedOpWarning)
+        graph = trace(Picks(), torch.randn(4, 3))
+    end = {n.label: graph.predecessors(n.id)[0].op for n in graph.outputs}
+    assert list(end.values()) == [
+        "masked_select",
+        "getitem",
+        "nonzero",
+        "where",
+        "masked_select",
+        "nonzero",
+    ]
+
+
+def test_what_changes_nothing_is_still_a_step_of_its_own():
+    """Dropout in eval mode returns the very tensor that goes in. What reads its result later
+    is not what reads its input."""
+
+    class Residual(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.fc, self.drop, self.same = nn.Linear(4, 4), nn.Dropout(0.5), nn.Identity()
+
+        def forward(self, x):
+            h = self.fc(x)
+            return h * self.drop(h) + self.same(h) + nn.functional.dropout(h, training=False)
+
+    graph = trace(Residual().eval(), torch.randn(2, 4))
+    (mul,), (first, second) = ops(graph, "mul"), ops(graph, "add")
+    assert [n.op for n in graph.predecessors(mul.id)] == ["Linear", "Dropout"]
+    assert [n.op for n in graph.predecessors(first.id)] == ["mul", "Identity"]
+    assert [n.op for n in graph.predecessors(second.id)] == ["add", "dropout"]
+
+
+def test_a_tensor_changed_in_place_is_the_new_one_for_all():
+    class InPlace(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.fc, self.act = nn.Linear(4, 4), nn.ReLU(inplace=True)
+
+        def forward(self, x):
+            h = self.fc(x)
+            self.act(h)  # what it returns is not used, but h is changed
+            h.add_(1)
+            return h * 2
+
+    graph = trace(InPlace().eval(), torch.randn(2, 4))
+    (mul,) = ops(graph, "mul")
+    (add,) = graph.predecessors(mul.id)
+    assert add.op == "add_" and [n.op for n in graph.predecessors(add.id)] == ["ReLU"]
+
+
 def test_untraced_output_view_and_outside_constant():
     class Odd(nn.Module):
         def __init__(self):

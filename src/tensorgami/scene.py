@@ -126,7 +126,8 @@ class Node:
 
     ``shape`` overrides the category's default shape (e.g. a CONV encoder drawn as a
     trapezoid); ``depth`` is the oblique depth of a cuboid in the volume view; ``text`` is the
-    arrangement of label and detail the box was sized for (``None``: the style's).
+    arrangement of label and detail the box was sized for (``None``: the style's); ``copies``:
+    it stands for so many side by side, which show as cards behind it.
     """
 
     id: str
@@ -138,6 +139,7 @@ class Node:
     depth: float = 0.0
     text: TextLayout | None = None
     note_side: Side | None = None  # a merge circle's detail: the side no wire uses
+    copies: int = 1
 
 
 Endpoint = str | Point  # a node id, or a free point (arrows entering from outside)
@@ -168,12 +170,14 @@ class Edge:
 
 @dataclass(frozen=True, slots=True)
 class Group:
-    """A frame around related nodes, e.g. a block repeated ``badge="×6"`` times."""
+    """A frame around related nodes, e.g. a block repeated ``badge="×6"`` times. ``copies``: how
+    many work side by side; they show as cards behind it, beyond ``box``."""
 
     id: str
     box: Box
     title: str = ""
     badge: str = ""
+    copies: int = 1
 
 
 @dataclass(frozen=True, slots=True)

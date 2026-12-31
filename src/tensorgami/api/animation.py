@@ -3,7 +3,8 @@
 The *timeline* orders the figure's nodes the way data reaches them: a node's step is one more
 than the latest of its inputs, so parallel branches light up together and a merge waits for
 every branch; buffers and constants light up just before the layer that reads them. A block
-folded as ×N repeats its steps N times, its badge counting the passes (1/N, 2/N, …).
+folded as ×N repeats its steps N times, its badge counting the passes (1/N, 2/N, …); copies
+side by side run once, together.
 
 Every frame is the still figure in a state (:class:`~tensorgami.render.FrameState`): what has
 not run yet faded, what runs now highlighted (a halo in its own colour and a bold outline),
@@ -29,7 +30,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from tensorgami.api.player import page_html, player_html
-from tensorgami.ir import Graph
+from tensorgami.ir import Graph, RepeatKind
+from tensorgami.ir.activations import played
 from tensorgami.render.animated import (
     LOOP_PULSE,
     PULSE_RADIUS,
@@ -90,21 +92,18 @@ def timeline(graph: Graph, scene: Scene) -> list[Step]:
 
 def _repeat_passes(graph: Graph, steps: list[Step]) -> list[Step]:
     """A run of steps inside a block folded ×N, played N times with its pass on the badge."""
-    repeated = [g for g in graph.groups if g.count > 1]
-    if not repeated:
-        return steps
-    under = {g.id: {n.id for n in graph.nodes_under(g.id)} for g in repeated}
-    outermost = [g for g in repeated if not any(a.id in under for a in graph.ancestors(g.id))]
+    blocks = _played(graph)
 
     def block(step: Step) -> str | None:
-        return next((g.id for g in outermost if step.active <= under[g.id]), None)
+        around = {blocks.get(node) for node in step.active}
+        return around.pop() if len(around) == 1 else None
 
-    played: list[Step] = []
+    order: list[Step] = []
     i = 0
     while i < len(steps):
         gid = block(steps[i])
         if gid is None:
-            played.append(steps[i])
+            order.append(steps[i])
             i += 1
             continue
         j = i
@@ -112,9 +111,9 @@ def _repeat_passes(graph: Graph, steps: list[Step]) -> list[Step]:
             j += 1
         count = graph.group(gid).count
         for k in range(1, count + 1):
-            played += [Step(s.active, {gid: f"{k}/{count}"}) for s in steps[i:j]]
+            order += [Step(s.active, {gid: f"{k}/{count}"}) for s in steps[i:j]]
         i = j
-    return played
+    return order
 
 
 @dataclass(frozen=True)
@@ -168,7 +167,7 @@ class Animation:
                 figure.scene,
                 figure.style,
                 figure.activations,
-                passes=_folded(graph),
+                passes=_played(graph),
                 outputs=[n.id for n in graph.nodes if n.is_output],
             )
             self._scene, self._overlays = panel.scene, (panel.layer(),)
@@ -203,22 +202,25 @@ class Animation:
         starts: wires from what has run into what runs next, and, when a repeated block starts
         another pass, its state loops.
 
-        A block repeated over time (with state loops) reads each pass's input from outside, so
-        its pulses start at their source. A stack of layers (no loops) reads, from its second
-        pass on, what its previous pass produced: the wires entering it carry the block's
-        input, and their pulses start where they enter its frame."""
+        A block repeated over time (with state fed back) reads each pass's input from outside,
+        so its pulses start at their source. A stack of layers reads, from its second pass on,
+        what its previous pass produced: the wires entering it carry the block's input, and
+        their pulses start where they enter its frame."""
         scene = self._figure.scene
         before = frozenset(n for s in timed[:k] for n in s.active)
         boxes = {g.id: g.box for g in scene.groups}
+        first = any(badge.startswith("1/") for badge in timed[k].badges.values())
         stacks = [
             boxes[gid]
-            for gid, badge in timed[k].badges.items()
-            if gid in boxes and not badge.startswith("1/") and not self._loops(boxes[gid])
+            for gid in timed[k].badges
+            if gid in boxes and not first and not self._feeds_back(gid)
         ]
         edges: dict[int, float] = {}
         for index, e in enumerate(scene.edges):
             if e.kind is EdgeKind.TRAINING or not isinstance(e.target, str):
                 continue
+            if e.kind is EdgeKind.STATE and first:
+                continue  # there is no pass before
             if e.target in timed[k].active and isinstance(e.source, str) and e.source in before:
                 source = scene.node(e.source).box.center
                 outside = [b for b in stacks if not _inside(source, b)]
@@ -231,6 +233,14 @@ class Animation:
             ):
                 edges.update(dict.fromkeys(self._loops(boxes[gid]), 0.0))  # another pass
         return edges
+
+    def _feeds_back(self, block: str) -> bool:
+        """Is it repeated over time, with state that goes back to its start?"""
+        graph = self._figure.graph
+        inside = {n.id for n in graph.nodes_under(block)}
+        return graph.group(block).repeat is not RepeatKind.LAYERS and any(
+            e.kind is EdgeKind.STATE and {e.source, e.target} <= inside for e in graph.edges
+        )
 
     def _loops(self, box: Box) -> list[int]:
         """The state loops drawn inside ``box``."""
@@ -587,13 +597,7 @@ def _head(color: str, ring: str, radius: float) -> Image:
     return _disc((*rgb, 255), radius * (1 + PULSE_RING), (*ImageColor.getrgb(ring)[:3], 255))
 
 
-def _folded(graph: Graph) -> dict[str, str]:
-    """Each node inside a block folded ×N → that block (the outermost): its badge, during an
-    animation, says which pass runs."""
-    out = {}
-    for node in graph.nodes:
-        chain = [graph.group(node.group), *graph.ancestors(node.group)]
-        folded = [g for g in chain if g.count > 1]
-        if folded:
-            out[node.id] = folded[-1].id
-    return out
+def _played(graph: Graph) -> dict[str, str]:
+    """Each node inside a block that runs N times → that block (the outermost): its badge, during
+    an animation, says which pass runs."""
+    return {n.id: block.id for n in graph.nodes if (block := played(graph, n)) is not None}

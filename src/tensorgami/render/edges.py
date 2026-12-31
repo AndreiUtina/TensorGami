@@ -6,6 +6,7 @@ import math
 from collections.abc import Sequence
 
 from tensorgami.render.canvas import Canvas, Paint
+from tensorgami.render.cards import off_cards
 from tensorgami.render.painters import PainterRegistry
 from tensorgami.render.text import TextMeasurer
 from tensorgami.scene import Box, Edge, Endpoint, Point, Scene, Side, TextAnchor
@@ -43,7 +44,7 @@ class EdgeRouter:
         node = self._scene.node(end)
         side = side or node.box.facing(toward)
         painter = self._painters.for_node(node, self._theme)
-        return painter.anchor(node, side, self._theme), side
+        return off_cards(painter.anchor(node, side, self._theme), side, node.copies), side
 
     def _center(self, end: Endpoint) -> Point:
         return end if isinstance(end, Point) else self._scene.node(end).box.center

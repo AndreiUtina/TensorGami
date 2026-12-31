@@ -7,23 +7,29 @@ import dataclasses
 import pytest
 from ir_fixtures import ALL, convlstm, residual_cnn, transformer, vae
 
-from tensorgami.ir import Edge, Graph, GraphBuilder, RepeatKind, invocation_id, to_json
+from tensorgami.ir import ROOT, Edge, Graph, GraphBuilder, RepeatKind, invocation_id, to_json
 from tensorgami.transforms import (
     CollapseCells,
     CollapseGroups,
     CollapseToSystem,
+    Depth,
     DetectLayerRepeats,
     DetectRecurrence,
     FoldIntoPrevious,
     FoldRepeats,
+    JoinIndexedSums,
     Level,
     Pipeline,
     PruneEmptyGroups,
     RemoveConstants,
+    RemoveDeadEnds,
     RemoveLayoutOps,
+    RemoveZeroSums,
+    details,
     pipeline_for,
     simplify,
 )
+from tensorgami.transforms.annotate import compose
 from tensorgami.transforms.base import normalize_edges
 from tensorgami.vocabulary import EdgeKind
 from tensorgami.vocabulary import OpCategory as C
@@ -65,6 +71,15 @@ def test_normalize_edges_dedupes_and_renumbers_ports():
     edges = [Edge("a", "c", target_port=4), Edge("b", "c", target_port=7), Edge("a", "c")]
     out = normalize_edges(edges)
     assert [(e.source, e.target_port) for e in out] == [("a", 0), ("b", 1)]
+
+
+def test_a_tensor_read_in_two_ways_is_one_wire():
+    """``x @ x.T``: the wire remembers both ways, so that no copy that reads only one is equal."""
+    turned = (("t",),)
+    (edge,) = normalize_edges([Edge("x", "matmul"), Edge("x", "matmul", through=turned)])
+    assert edge.through == turned
+    (edge,) = normalize_edges([Edge("x", "add"), Edge("x", "add")])
+    assert edge.through == ()
 
 
 def test_transforms_never_modify_their_input():
@@ -297,6 +312,120 @@ def test_constants_removed_but_noise_and_buffers_kept():
     assert by_op(RemoveConstants().apply(vae()), "randn_like")
 
 
+def test_what_a_wire_passes_on_its_way_is_not_forgotten():
+    b = GraphBuilder()
+    turn = b.node("transpose", category=C.RESHAPE, params={"args": (1, 2)}, outputs=[(1, 4, 8)])
+    act = b.node("relu", category=C.ACTIVATION, outputs=[(1, 4, 8)])
+    fc = b.node("Linear", category=C.LINEAR, outputs=[(1, 4, 8)])
+    b.chain([b.input((1, 8, 4)), turn, act, fc])
+    b.output(fc)
+    g = FoldIntoPrevious().apply(RemoveLayoutOps().apply(b.build()))
+    (edge,) = [e for e in g.edges if g.node(e.target).op == "relu"]
+    assert edge.through == (("transpose", ("args", (1, 2))),)
+
+
+def test_a_running_total_starts_at_its_first_term():
+    """``total = 0``, or zeros, then ``total = total + x``: the first ``+`` adds nothing. A sum
+    with any other constant does."""
+    from_zeros, from_ones, scalar, half = [], [], {"args": (0,)}, {"args": (0.5,)}
+    for op, params, kept in (
+        ("zeros", {}, from_zeros),
+        ("ones", {}, from_ones),
+        ("", scalar, from_zeros),
+        ("", half, from_ones),
+    ):
+        b = GraphBuilder()
+        x = b.input((1, 8))
+        add = b.node("add", category=C.OTHER, params=params, outputs=[(1, 8)])
+        if op:
+            b.edge(b.node(op, category=C.TENSOR, outputs=[(1, 8)]), add)
+        b.edge(x, add)
+        b.output(add)
+        kept.append("add" in ops(RemoveZeroSums().apply(RemoveConstants().apply(b.build()))))
+    assert (from_zeros, from_ones) == ([False, False], [True, True])
+
+
+def _running_total(read_before: bool) -> Graph:
+    """Two blocks that add to a total, which is 0 before the first."""
+    b = GraphBuilder()
+    x, total = b.input((1, 8)), None
+    blocks = []
+    for k in range(2):
+        blocks.append(b.group(f"blocks.{k}", "Block"))
+        fc = b.node("Linear", category=C.LINEAR, group=blocks[-1], outputs=[(1, 8)])
+        params = {} if total and read_before else {"args": (0,)}
+        add = b.node("add", category=C.OTHER, group=blocks[-1], params=params, outputs=[(1, 8)])
+        b.chain([x, fc, add])
+        if total and read_before:
+            b.edge(total, add)
+        total = add
+    b.output(total)
+    b.repeat(blocks, RepeatKind.TIME, repeat_id="r")
+    return b.build()
+
+
+@pytest.mark.parametrize("read_before", [True, False])
+def test_the_first_copy_keeps_the_sum_that_the_next_one_needs(read_before):
+    """Folded, it is where the total of the step before comes in."""
+    g = RemoveZeroSums().apply(RemoveConstants().apply(_running_total(read_before)))
+    assert len(by_op(g, "add")) == (2 if read_before else 0)
+
+
+@pytest.mark.parametrize(
+    ("change", "joined"),
+    [
+        ({}, True),
+        ({"swapped": True}, True),  # out[rows] = x + out[rows]
+        ({"put": ("1:",)}, False),  # back into other rows
+        ({"op": "sub"}, False),
+        ({"watched": "taken"}, False),  # something else reads the old rows, or the new ones
+        ({"watched": "summed"}, False),
+    ],
+)
+def test_a_sum_into_some_rows_is_one_box(change, joined):
+    """``out[rows] += x``: take the rows, add, put them back."""
+    b = GraphBuilder()
+    out, x = b.input((8, 4), label="out"), b.input((3, 4), label="x")
+    rows = {"args": (":3",)}
+    taken = b.node("getitem", category=C.RESHAPE, params=rows, outputs=[(3, 4)])
+    summed = b.node(change.get("op", "add"), category=C.MERGE, outputs=[(3, 4)])
+    back = {"args": change.get("put", rows["args"])}
+    put = b.node("setitem", category=C.OTHER, params=back, outputs=[(8, 4)])
+    b.edge(out, taken)
+    for source in (x, taken) if change.get("swapped") else (taken, x):
+        b.edge(source, summed)
+    b.edge(out, put)
+    b.edge(summed, put)
+    b.output(put)
+    if "watched" in change:
+        b.output({"taken": taken, "summed": summed}[change["watched"]])
+    g = JoinIndexedSums().apply(b.build())
+    assert ("index_add" in ops(g)) is joined and ("setitem" in ops(g)) is not joined
+    if joined:
+        assert [n.label for n in g.predecessors(by_op(g, "index_add")[0].id)] == ["out", "x"]
+
+
+def test_what_nothing_needs_is_left_out():
+    """The check whether an expert got any tokens. But not a layer whose result the model does
+    not return, nor a loss."""
+    b = GraphBuilder()
+    x = b.input((8, 4))
+    fc = b.node("Linear", category=C.LINEAR, module="fc", outputs=[(8, 4)])
+    asked = b.node("eq", category=C.OTHER, outputs=[(8,)])
+    answer = b.node("any", category=C.OTHER, outputs=[()])
+    head = b.node("Linear", category=C.LINEAR, module="unused_head", outputs=[(8, 2)])
+    table = b.node("einsum", category=C.OTHER, params={"weights": ("w",)}, outputs=[(8, 2)])
+    loss = b.node("mse_loss", category=C.LOSS, outputs=[()])
+    b.chain([x, fc, asked, answer])
+    for end in (head, table, loss):
+        b.edge(fc, end)
+    left = b.build()  # without outputs: the model returned something unknown
+    assert RemoveDeadEnds().apply(left) == left
+    b.output(fc)
+    g = RemoveDeadEnds().apply(b.build())
+    assert ops(g) == ["input", "Linear", "Linear", "einsum", "mse_loss", "output"]
+
+
 def test_prune_empty_groups():
     b = GraphBuilder()
     b.group("empty", "Block")
@@ -428,6 +557,78 @@ def test_repeats_inside_repeats_fold_too():
     assert [n.op for n in g.predecessors(g.outputs[0].id)] == ["add"]
     # a stage of another length is no copy, but its own layers still fold
     assert counts(fold(nested(2, 3, 3))) == {"stages.0.0": 2, "stages.1": 2, "stages.1.0": 3}
+
+
+def _found(*rows: int, op: str = "nonzero") -> Graph:
+    """Layers that each work on some rows of their own."""
+    b = GraphBuilder()
+    last = b.input((8, 4))
+    for k, n in enumerate(rows):
+        layer = b.group(f"layers.{k}", "Layer")
+        found = b.node(op, category=C.OTHER, group=layer, outputs=[(n,)])
+        fc = b.node("Linear", category=C.LINEAR, group=layer, outputs=[(n, 4)])
+        put = b.node("index_add", category=C.OTHER, group=layer, outputs=[(8, 4)])
+        b.chain([last, found, fc, put])
+        b.edge(last, put)
+        last = put
+    b.output(last)
+    return b.build()
+
+
+def test_a_size_that_depends_on_the_input_may_differ():
+    g = fold(_found(3, 5, 0))
+    assert counts(g) == {"layers.0": 3}
+    assert by_op(g, "Linear")[0].output_shapes == ((None, 4),)  # each has its own
+    assert by_op(g, "index_add")[0].output_shapes == ((8, 4),)
+    assert {e.shape for e in g.edges if g.node(e.source).op == "Linear"} == {(None, 4)}
+    assert by_op(fold(_found(3, 3)), "Linear")[0].output_shapes == ((3, 4),)
+    assert counts(fold(_found(3, 5, op="topk"))) == {}  # a number that someone chose
+
+
+@pytest.mark.parametrize(
+    ("modules", "name"),
+    [
+        (("net.layers.0", "net.layers.1"), "layers"),
+        (("critic1", "critic2"), "critic"),
+        (("stages.0.1", "stages.0.2"), "stages"),
+        (("a.body", "b.body"), ""),  # the same last part: that is the name already
+    ],
+)
+def test_a_container_has_a_name_that_holds_for_every_copy(modules, name):
+    b = GraphBuilder()
+    last = b.input((1, 8))
+    for k, module in enumerate(modules):
+        block = b.group(f"g{k}", "Sequential", module=module)
+        layers = [b.node("Linear", category=C.LINEAR, group=block, outputs=[(1, 8)])] * 1
+        layers.append(b.node("LayerNorm", category=C.NORM, group=block, outputs=[(1, 8)]))
+        b.chain([last, *layers])
+        last = layers[-1]
+    b.output(last)
+    g = fold(b.build())
+    assert (g.group("g0").count, g.group("g0").label) == (2, name)
+
+
+def test_a_cell_that_other_layers_depend_on_step_by_step_stays_as_it_is():
+    """Folded, the cell would feed the layers between its steps, and they would feed it."""
+    b = GraphBuilder()
+    last = b.input((1, 4))
+    for t, between in enumerate(("Linear", "Conv1d", "")):
+        cell = b.node(
+            "GRUCell", category=C.RECURRENT, module="cell", call_index=t, outputs=[(1, 4)]
+        )
+        b.edge(last, cell)
+        last = cell
+        if between:
+            last = b.node(between, category=C.LINEAR, module=f"m{t}", outputs=[(1, 4)])
+            b.edge(cell, last)
+    b.output(last)
+    graph = b.build()
+    edges = tuple(
+        dataclasses.replace(e, kind=EdgeKind.STATE) if graph.node(e.target).op == "GRUCell" else e
+        for e in graph.edges
+    )
+    cells = by_op(FoldRepeats().apply(dataclasses.replace(graph, edges=edges)), "GRUCell")
+    assert [c.count for c in cells] == [1, 1, 1]
 
 
 def test_a_folded_box_says_only_what_holds_for_every_copy():
@@ -684,13 +885,94 @@ def test_collapsed_blocks_take_the_colour_of_their_contents():
 
 @pytest.mark.parametrize(
     ("value", "level"),
-    [(2, Level.LAYERS), ("2", Level.LAYERS), ("stages", Level.STAGES), ("System", Level.SYSTEM)],
+    [
+        (2, Level.LAYERS),
+        ("2", Level.LAYERS),
+        ("stages", Level.STAGES),
+        ("System", Level.SYSTEM),
+        ("depth 3", Depth(3)),
+        (Depth(2), Depth(2)),
+        ("depth 1", Level.STAGES),  # the same thing
+        ("Depth 0", Level.SYSTEM),
+    ],
 )
 def test_levels_by_number_or_name(value, level):
-    assert Level.parse(value) is level
+    parsed = Level.parse(value)
+    assert parsed == level and type(parsed) is type(level)
+    assert Level.parse(parsed.name.lower()) == parsed  # as ``fig.level`` gives it
 
 
-@pytest.mark.parametrize("value", [5, -1, 2.5, True, "deep", None])
+@pytest.mark.parametrize("value", [5, -1, 2.5, True, "deep", "depth", "depth -1", "auto", None])
 def test_unknown_levels_are_explained(value):
     with pytest.raises(ValueError, match="level must be one of 0 system, 1 stages, 2 layers"):
         simplify(residual_cnn(), value)
+
+
+def staged(name: str = "net") -> Graph:
+    """input → two stages of two different blocks, each with a module of two layers and one
+    more layer → a single layer → output."""
+    b = GraphBuilder(name, root_type="Net")
+    last = b.input((1, 8))
+    for i in range(2):
+        stage = b.group(f"stage{i}", "Stage")
+        for j in range(2):
+            block = b.group(f"stage{i}.{j}", "Block", parent=stage)
+            mlp = b.group(f"stage{i}.{j}.mlp", "Mlp", parent=block)
+            size = 16 * (2 * i + j + 1)
+            for group, op, category in (
+                (mlp, "Linear", C.LINEAR),
+                (mlp, "Linear", C.LINEAR),
+                (block, "LayerNorm", C.NORM),
+            ):
+                node = b.node(op, category=category, group=group, outputs=[(1, size)])
+                b.edge(last, node)
+                last = node
+    head = b.node("Linear", category=C.LINEAR, outputs=[(1, 4)])
+    b.edge(last, head)
+    b.output(head)
+    return b.build()
+
+
+def test_a_depth_closes_the_modules_that_deep():
+    graph = staged()
+    assert [n.op for n in simplify(graph, "depth 3").nodes] == [
+        *("input", *("Mlp", "LayerNorm") * 4, "Linear", "output"),
+    ]
+    blocks = simplify(graph, "depth 2")
+    assert [n.op for n in blocks.nodes] == ["input", *["Block"] * 4, "Linear", "output"]
+    assert {g.id for g in blocks.groups} >= {"stage0", "stage1"}  # still framed
+    assert simplify(graph, "depth 1") == simplify(graph, Level.STAGES)
+    assert ops(simplify(graph, "depth 4")) == ops(simplify(graph, Level.LAYERS))  # not so deep
+
+
+def test_details_close_the_modules_innermost_first():
+    graph = staged()
+    levels = details(graph)
+    assert levels == [Level.LAYERS, Depth(3), Depth(2), Level.STAGES]
+    sizes = [len(simplify(graph, level).nodes) for level in levels]
+    assert sizes == sorted(sizes, reverse=True) and len(set(sizes)) == len(sizes)
+
+
+def test_details_leave_out_what_shows_no_less():
+    def network(*modules: str) -> Graph:
+        """Three layers in modules inside each other."""
+        b = GraphBuilder()
+        around = ROOT
+        for name in modules:
+            around = b.group(name, "Module", parent=around)
+        layers = [
+            b.node("Linear", category=C.LINEAR, group=around, outputs=[(1, 8)]) for _ in range(3)
+        ]
+        b.chain([b.input((1, 8)), *layers])
+        b.output(layers[-1])
+        return b.build()
+
+    assert details(network("body", "body.wrapped")) == [Level.LAYERS, Depth(2)]
+    assert details(network("body")) == [Level.LAYERS, Level.STAGES]
+    assert details(network()) == [Level.LAYERS]  # nothing to close
+
+
+def test_details_of_several_models_end_with_one_box_each():
+    """That still says how the models are linked; a single model as one box says nothing."""
+    graph = compose({"a": staged("a"), "b": staged("b")})
+    assert details(graph) == [Level.LAYERS, Depth(3), Depth(2), Level.STAGES, Level.SYSTEM]

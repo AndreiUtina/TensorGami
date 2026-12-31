@@ -32,7 +32,8 @@ class UnrollRecurrence:
     3. an outside tensor feeding every step of the first layer is split into per-step
        tensors x₁ … x_T, and a sequence read from every step of the top layer into h₁ … h_T;
     4. a sequence longer than ``max_steps`` keeps its first ``max_steps - 1`` steps and the
-       last one (the layout marks the gap with "⋯").
+       last one (the layout marks the gap with "⋯"). What only the other steps need or make, such
+       as a layer that reads their output, goes with them.
 
     Bidirectional fused modules are left as one box.
     """
@@ -210,18 +211,13 @@ class _Gather:
     def apply(self) -> Graph:
         g = self.g
         nodes = {n.id: n for n in g.nodes}
-        edges = list(g.edges)
-        new_nodes: list[Node] = []
-        edges, pills_in = self._split(edges, nodes, role="in")
+        edges, pills_in = self._split(list(g.edges), nodes, role="in")
         edges, pills_out = self._split(edges, nodes, role="out")
-        new_nodes += pills_in + pills_out
-        keep = self._kept_steps()
-        if keep is not None:
-            edges = self._elide(edges, keep, {p.id: p.params[STEP] for p in new_nodes})
-            new_nodes = [p for p in new_nodes if p.params[STEP] in keep]
-        dropped = {n for n, (_, t) in self.cells.items() if keep is not None and t not in keep}
-        dropped |= {p.id for p in pills_in + pills_out if p not in new_nodes}
-        edges = [e for e in edges if e.source not in dropped and e.target not in dropped]
+        pills = pills_in + pills_out
+        dropped: set[str] = set()
+        if self.steps > self.max_steps:
+            edges, dropped = self._elide(edges, {p.id: p.params[STEP] for p in pills})
+        new_nodes = [p for p in pills if p.id not in dropped]
 
         parent = self._common_parent()
         grid = Group(self.gid, GRID, parent=parent)
@@ -298,22 +294,54 @@ class _Gather:
 
     # ------------------------------------------------------------------ long sequences
 
-    def _kept_steps(self) -> set[int] | None:
-        if self.steps <= self.max_steps:
-            return None
-        return set(range(self.max_steps - 1)) | {self.steps - 1}
-
-    def _elide(self, edges: list[Edge], keep: set[int], pill_steps: dict) -> list[Edge]:
-        """Bridge the state from the last early step to the final one."""
+    def _elide(self, edges: list[Edge], pills: dict[str, int]) -> tuple[list[Edge], set[str]]:
+        """The edges without the steps in the middle, and all nodes that go with those. What the
+        last step reads of the one before it, it reads of the last early one instead."""
         early, last = self.max_steps - 2, self.steps - 1
-        at = {(k, t): n for n, (k, t) in self.cells.items()}
-        bridges = []
+        step_of = pills | {n: t for n, (_, t) in self.cells.items()}
+        hidden = {n for n, t in step_of.items() if early < t < last}
+        at = {place: n for n, place in self.cells.items()}
+        instead = {n: at.get((k, early)) for n, (k, t) in self.cells.items() if t == last - 1}
+
+        into, out_of = defaultdict(list), defaultdict(list)
         for e in edges:
-            if e.kind is EdgeKind.STATE and e.source in self.cells and e.target in self.cells:
-                (k, t), (k2, t2) = self.cells[e.source], self.cells[e.target]
-                if k == k2 and t == early and t2 == early + 1 and (k, last) in at:
-                    bridges.append(dataclasses.replace(e, target=at[k, last]))
-        return edges + bridges
+            into[e.target].append(e)
+            out_of[e.source].append(e)
+        needed = step_of.keys() - hidden  # and all that leads to these from other steps
+        todo = list(needed)
+        while todo:
+            new = {e.source for e in into[todo.pop()]} - needed - hidden
+            needed |= new
+            todo += new
+        gone, todo = set(hidden), list(hidden)
+        while todo:
+            node = todo.pop()
+            before = {e.source for e in into[node]}
+            after = {e.target for e in out_of[node]}
+            new = {n for n in before if all(e.target in gone for e in out_of[n])}
+            new |= {n for n in after if all(e.source in gone for e in into[n])}
+            new -= needed | gone
+            gone |= new
+            todo += new
+
+        same: dict[str, Edge] = {}  # a sum left with one term is that term
+        for n in self.g.nodes:
+            left = [e for e in into[n.id] if e.source not in gone]
+            if n.category is OpCategory.MERGE and len(left) == 1 < len(into[n.id]):
+                if n.id not in gone | needed:
+                    same[n.id] = left[0]
+        kept, bridges = [], []
+        for e in edges:
+            while e.source in same:
+                before = same[e.source]
+                e = dataclasses.replace(e, source=before.source, source_port=before.source_port)
+            if e.target in gone or e.target in same:
+                continue
+            if e.source not in gone:
+                kept.append(e)
+            elif e.target in needed and instead.get(e.source):
+                bridges.append(dataclasses.replace(e, source=instead[e.source]))
+        return kept + bridges, gone | same.keys()
 
     # ------------------------------------------------------------------ group tree
 

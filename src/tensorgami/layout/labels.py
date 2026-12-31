@@ -10,10 +10,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from tensorgami.ir import CAPTION, Edge, Graph, Node, ParamValue, format_shape
-from tensorgami.vocabulary import EdgeKind, OpCategory
+from tensorgami.vocabulary import CONTAINERS, EdgeKind, OpCategory
 
 TIMES = "×"
-GENERIC_CONTAINERS = frozenset({"Sequential", "ModuleList", "ModuleDict"})
 
 
 @dataclass(frozen=True)
@@ -182,7 +181,7 @@ class Labeler:
         return NodeText(n.label or n.op)
 
     def _collapsed(self, n: Node) -> NodeText:
-        if not n.label and n.op in GENERIC_CONTAINERS and n.module:
+        if not n.label and n.op in CONTAINERS and n.module:
             layers = n.params["collapsed"]
             return NodeText(n.module.rsplit(".", 1)[-1], f"{layers} layers" if layers > 1 else "")
         return NodeText(n.label or n.op, self._join(self._folded(n)))
@@ -271,4 +270,5 @@ class Labeler:
             inputs = [e.shape for e in graph.in_edges(source.id) if e.kind is EdgeKind.DATA]
             if not inputs or edge.shape in inputs:
                 return ""
-        return format_shape(edge.shape)
+        text = format_shape(edge.shape)
+        return "" if text == "?" else text  # one size that differs from copy to copy

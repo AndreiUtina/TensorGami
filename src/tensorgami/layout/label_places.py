@@ -48,11 +48,16 @@ def alone(a: Point, b: Point, wires: Iterable[Stretch], apart: float) -> bool:
     )
 
 
-class Surroundings:
-    """What is already in a figure of the given size: boxes, texts, frames, and wires by tensor."""
+def _meet(a: Box, b: Box) -> bool:
+    return a.x < b.right and b.x < a.right and a.y < b.bottom and b.y < a.bottom
 
-    def __init__(self, page: Box) -> None:
-        self._page = page
+
+class Surroundings:
+    """What is already in a figure of the given size: boxes, texts, frames, and wires by tensor.
+    Behind each text is a patch, ``patch`` px larger on every side, that hides what is there."""
+
+    def __init__(self, page: Box, patch: float = 0.0) -> None:
+        self._page, self._patch = page, patch
         self._cells: dict[tuple[int, int], list[Box]] = defaultdict(list)
         #: wires as straight stretches: (line, from, to, tensor), sorted when first needed
         self._level: list[tuple[float, float, float, Hashable]] = []
@@ -72,6 +77,11 @@ class Surroundings:
     def add_frame(self, box: Box) -> None:
         a, c = Point(box.x, box.y), Point(box.right, box.bottom)
         self.add_wire((a, Point(c.x, a.y), c, Point(a.x, c.y), a), FRAME)
+
+    def add_cards(self, box: Box, out: float) -> None:
+        """The edge of the last card behind a frame, ``out`` px to the right and below."""
+        a, c = Point(box.x + out, box.bottom + out), Point(box.right + out, box.y + out)
+        self.add_wire((a, Point(c.x, a.y), c), FRAME)
 
     @staticmethod
     def _cells_of(box: Box) -> Iterator[tuple[int, int]]:
@@ -101,34 +111,32 @@ class Surroundings:
         parts = [(low, high)]
         return parts + list(pairwise((low, *cuts, high))) if cuts else parts
 
-    def conflicts(self, box: Box, tensor: Hashable) -> tuple[int, int, int, int]:
-        """How many boxes and texts a label of ``tensor`` would cover there (the edge of the
-        page counts as one), and how many lines it would cut: wires of other tensors, its own
-        wires, borders of frames."""
-        page = self._page
-        covered = int(
-            box.x < page.x or box.y < page.y or box.right > page.right or box.bottom > page.bottom
-        )
-        box = box.inflate(-1.0)  # to touch is not to cover
-        for cell in self._cells_of(box):
-            covered += sum(
-                b.x < box.right and box.x < b.right and b.y < box.bottom and box.y < b.bottom
-                for b in self._cells.get(cell, ())
-            )
-        others = own = borders = 0
+    def _through(self, box: Box) -> Iterator[Hashable]:
+        """What the wires and borders that pass through a box carry."""
         for level, (low, high), (start, end) in (
             (True, (box.y, box.bottom), (box.x, box.right)),
             (False, (box.x, box.right), (box.y, box.bottom)),
         ):
             for _, a, b, of in self._lines(level, low, high):
                 if a < end and b > start:
-                    if of is FRAME:
-                        borders += 1
-                    elif of == tensor:
-                        own += 1
-                    else:
-                        others += 1
-        return covered, others, own, borders
+                    yield of
+
+    def conflicts(self, box: Box, tensor: Hashable) -> tuple[int, int, int, int]:
+        """How many boxes and texts a label of ``tensor`` would cover there (the edge of the
+        page counts as one), and how many lines it would cut: wires of other tensors, its own
+        wires, borders of frames. Its patch must not hide the wire of another tensor either, and
+        where it hides the edge of a box, that counts as a border."""
+        page = self._page
+        outside = (
+            box.x < page.x or box.y < page.y or box.right > page.right or box.bottom > page.bottom
+        )
+        text, patch = box.inflate(-1.0), box.inflate(self._patch)  # to touch is not to cover
+        near = {b for cell in self._cells_of(patch) for b in self._cells.get(cell, ())}
+        covered = sum(_meet(b, text) for b in near)
+        edges = sum(_meet(b, patch) for b in near) - covered
+        others = sum(of is not FRAME and of != tensor for of in self._through(patch))
+        cut = list(self._through(text))
+        return covered + outside, others, cut.count(tensor), cut.count(FRAME) + edges
 
 
 @dataclass(frozen=True)
@@ -180,27 +188,29 @@ class LabelStyle:
         return Point(a.x + 6 + width / 2, (a.y + b.y) / 2), False
 
     def others(self, label: Label, around: Surroundings) -> Iterator[tuple[float, Point]]:
-        """All other places along a wire, each with a cost: the lower, the closer to the usual."""
+        """All other places along a wire, each with a cost: the lower, the closer to the usual. On
+        a stretch hardly longer than the label, only its middle."""
         level_half = self.size / 2 if self.upright else label.width / 2  # half its extent along x
         upright_half = label.width / 2 if self.upright else self.size / 2  # and along y
         for k, stretch in enumerate(stretches(label.path)):
             level, line, *_ = stretch
-            half = (level_half if level else upright_half) + CLEAR
+            half = level_half if level else upright_half
             across = (
                 4 + (upright_half if level else level_half) + (0 if level or self.upright else 2)
             )
             usual, other = (-across, across) if level else (across, -across)
             cost = 0.5 * k + (0.0 if level == self.lr else 0.5)
             for start, end in around.parts(stretch, label.tensor):
-                low, high = start + half, end - half
-                if high < low:
+                if end - start < 2 * half:
                     continue
-                count = min(int((high - low) / (2 * half)), MOST) + 1
-                middle = (low + high) / 2
+                middle = (start + end) / 2
+                clear = min(CLEAR, middle - start - half)
+                low, high = start + half + clear, end - half - clear
+                count = min(int((high - low) / (2 * (half + CLEAR))), MOST) + 1
                 along = [middle, *(low + i * (high - low) / count for i in range(count + 1))]
                 for off, extra in ((usual, 0.0), (other, 0.25)):
                     for at in along:
-                        far = 0.3 * abs(at - middle) / max(high - low, 1.0)
+                        far = 0.3 * abs(at - middle) / max(high - low, 1.0) + 1 - clear / CLEAR
                         spot = Point(at, line + off) if level else Point(line + off, at)
                         yield cost + extra + far, spot
 

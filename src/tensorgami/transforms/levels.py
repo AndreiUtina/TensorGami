@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
 from enum import IntEnum
 
-from tensorgami.ir import Graph, RepeatKind
+from tensorgami.ir import LOOP, MODELS, Graph, RepeatKind
 from tensorgami.transforms.base import Pipeline
 from tensorgami.transforms.cleanup import (
     FoldIntoPrevious,
+    JoinIndexedSums,
     PruneEmptyGroups,
     RemoveConstants,
+    RemoveDeadEnds,
     RemoveLayoutOps,
+    RemoveZeroSums,
 )
 from tensorgami.transforms.collapse import CollapseCells, CollapseGroups, CollapseToSystem
+from tensorgami.transforms.loops import FoldLoops
 from tensorgami.transforms.recurrence import DetectRecurrence
 from tensorgami.transforms.repeats import DetectLayerRepeats, FoldRepeats
 
@@ -25,8 +31,13 @@ class Level(IntEnum):
     CELLS = 4  # operators (a cell's gates are drawn by view="cell")
 
     @classmethod
-    def parse(cls, value: int | str) -> Level:
-        """A level from its number (``2``) or name (``"layers"``), with a helpful error."""
+    def parse(cls, value: int | str | Depth) -> Level | Depth:
+        """A level from its number (``2``) or name (``"layers"``, ``"depth 3"``), with a helpful
+        error."""
+        if isinstance(value, str) and (depth := re.fullmatch(r"depth (\d+)", value.lower())):
+            value = Depth(int(depth[1]))
+        if isinstance(value, Depth):
+            return cls(value.modules) if value.modules <= cls.STAGES else value
         try:
             if isinstance(value, bool):  # True is an int, but never a level
                 raise ValueError
@@ -35,11 +46,47 @@ class Level(IntEnum):
             return cls(value)
         except (KeyError, ValueError, TypeError):
             choices = ", ".join(f"{level.value} {level.name.lower()}" for level in cls)
-            raise ValueError(f"level must be one of {choices}; got {value!r}") from None
+            raise ValueError(
+                f"level must be one of {choices}, 'depth 2', 'depth 3', … (modules that deep as "
+                f"one box) or, in tg.draw, 'auto'; got {value!r}"
+            ) from None
+
+
+@dataclass(frozen=True)
+class Depth:
+    """A level between ``STAGES`` and ``LAYERS``: every module this deep in the model is one box
+    (1: the stages); where the model is not that deep, its layers show."""
+
+    modules: int
+
+    @property
+    def name(self) -> str:
+        return f"depth {self.modules}"
+
+
+def details(graph: Graph) -> list[Level | Depth]:
+    """The levels for ``level="auto"``, from the most detail to the least: every layer, then the
+    modules closed, innermost first, down to the stages. A level that shows no less than the
+    one before is left out, and so is the whole model as one box, which says nothing about it
+    (unless there are several models)."""
+    layers = simplify(graph)
+    several = MODELS in graph.metadata
+    around, least = (1, 0) if several else (0, 1)  # depths are counted inside each model
+    modules = [g.id for g in layers.groups if g.type_name != LOOP]
+    deepest = max(layers.depth(module) for module in modules) - around
+    found: list[Level | Depth] = [Level.LAYERS]
+    boxes = len(layers.nodes)
+    for depth in reversed(range(least, deepest + 1)):
+        level = Level.parse(Depth(depth))
+        left = len(simplify(graph, level).nodes)
+        if left < boxes:
+            found.append(level)
+            boxes = left
+    return found
 
 
 def pipeline_for(
-    level: int | str = Level.LAYERS, *, fold_layers: bool = True, fold_time: bool = True
+    level: int | str | Depth = Level.LAYERS, *, fold_layers: bool = True, fold_time: bool = True
 ) -> Pipeline:
     """The transforms for a level. ``fold_layers``: draw ×N stacks once; ``fold_time``: draw
     a recurrent cell once with a state loop (False keeps time steps unrolled)."""
@@ -47,11 +94,17 @@ def pipeline_for(
     if level is Level.SYSTEM:
         return Pipeline([CollapseToSystem()])
     detect = [DetectRecurrence(), DetectLayerRepeats()]
-    if level >= Level.OPERATORS:
+    if level in (Level.OPERATORS, Level.CELLS):
         return Pipeline(detect)
+    depth = None if level is Level.LAYERS else getattr(level, "modules", 1)
+    loops = FoldLoops(depth, layers=fold_layers, time=fold_time, closed=CollapseCells().categories)
     tidy = [
+        JoinIndexedSums(),
         RemoveLayoutOps(),
         RemoveConstants(),
+        *([loops] if fold_layers or fold_time else []),
+        RemoveZeroSums(),
+        RemoveDeadEnds(),
         FoldIntoPrevious(),
         CollapseCells(),
         PruneEmptyGroups(),
@@ -61,14 +114,14 @@ def pipeline_for(
     if level is Level.LAYERS:
         return Pipeline(detect + tidy + ([FoldRepeats(layers + time)] if layers + time else []))
     # a stage says how many layers it holds: count them before its equal layers fold into one
-    stages = [CollapseGroups(depth=1), *([FoldRepeats(layers)] if layers else [])]
+    stages = [CollapseGroups(depth), *([FoldRepeats(layers)] if layers else [])]
     once = [FoldRepeats(time)] if time else []
     return Pipeline(detect + tidy + once + stages + [PruneEmptyGroups()])
 
 
 def simplify(
     graph: Graph,
-    level: int | str = Level.LAYERS,
+    level: int | str | Depth = Level.LAYERS,
     *,
     fold_layers: bool = True,
     fold_time: bool = True,

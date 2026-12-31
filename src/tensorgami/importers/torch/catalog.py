@@ -123,7 +123,8 @@ KNOWN_OTHER: frozenset[str] = frozenset(
     _names("""neg abs sqrt rsqrt pow square reciprocal mean sum prod max min amax amin argmax
               argmin std var norm clamp clip sign round floor ceil trunc cumsum cumprod
               logsumexp sort topk eq ne lt le gt ge logical_not logical_and logical_or
-              logical_xor masked_fill fill copy zero index_put scatter scatter_add nan_to_num
+              logical_xor masked_fill masked_scatter fill copy zero index_put index_add
+              index_copy scatter scatter_add nonzero argwhere unique nan_to_num
               isnan isinf sin cos erf all any count_nonzero diff outer cross dot trace diag
               diagonal setitem""")
 )

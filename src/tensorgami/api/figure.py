@@ -44,12 +44,14 @@ class Figure:
         style: Theme,
         graph: Graph | None = None,
         *,
+        level: str | None = None,
         fitted: Fitted | None = None,
         activations: Mapping[str, tuple[Activation, ...]] | None = None,
     ) -> None:
         self._scene = scene
         self._style = style
         self._graph = graph
+        self._level = level
         self._fitted = fitted
         self._activations = dict(activations or {})
 
@@ -66,6 +68,13 @@ class Figure:
     @property
     def graph(self) -> Graph | None:
         return self._graph
+
+    @property
+    def level(self) -> str | None:
+        """The detail shown, as ``tg.draw(..., level=...)`` takes it: ``"layers"``, ``"stages"``,
+        or ``"depth 3"`` where the modules three levels deep are closed; with ``level="auto"``,
+        the one that was chosen."""
+        return self._level
 
     @property
     def activations(self) -> dict[str, tuple[Activation, ...]]:
@@ -106,12 +115,13 @@ class Figure:
     def __repr__(self) -> str:
         w, h = self.size
         title, style = self._scene.title, self._style.name
+        level = f", level {self._level!r}" if self._level not in (None, "layers") else ""
         page = ""
         if self._fitted is not None:
             fit = self._fitted
             where = f"{fit.page.name} {fit.page.aspect}".strip()
             page = f", {where}, box names {fit.label_pt:.0f} pt"
-        return f"<tensorgami.Figure {title!r} {w:.0f}×{h:.0f} px, style {style!r}{page}>"
+        return f"<tensorgami.Figure {title!r} {w:.0f}×{h:.0f} px, style {style!r}{level}{page}>"
 
     # ------------------------------------------------------------------ output
 

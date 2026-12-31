@@ -25,7 +25,7 @@ them silently.
 | P5 | **Labels are specific, details are minimal:** "BatchNorm", not "layer"; only the hyper-parameters a reader needs (kernel, channels, stride). | guidelines K, C; 10/12 interviewees |
 | P6 | **Tensor shapes are first-class:** written on edges as `C×H×W` (batch omitted, `×` not `x`), in monospace. | survey R4 |
 | P7 | **Show the whole system:** the model's input and output always appear as data nodes. | guideline D |
-| P8 | **Aggregate repetition:** repeated blocks become one frame with a `×N` badge. Activations fold into the preceding layer's detail unless the diagram is about them. | Net2Vis aggregation; survey R5 |
+| P8 | **Aggregate repetition:** repeated blocks become one frame with a `×N` badge; copies that work side by side, the top card of a pile. Activations fold into the preceding layer's detail unless the diagram is about them. | Net2Vis aggregation; survey R5 |
 | P9 | **Automatic legend** listing only the categories and edge kinds used in the diagram. | Net2Vis; survey R6 |
 | P10 | **Accessible by construction:** text contrast ≥ 4.5:1, graphics ≥ 3:1, distinguishable hues, and colour is never the only cue (every node is labelled). | WCAG 2.x; Okabe & Ito |
 
@@ -69,7 +69,8 @@ Measured values (the thresholds behind them are enforced by tests, see §9):
 | Circle (typically Ø 24 px) | point-wise merge | a symbol inside, optional detail above-right |
 | Narrowing / widening trapezoid | encoder / decoder stage at L1 | the short side is 45 % of the long side |
 | Cuboid | a tensor in the volume view | front face = channels × height, oblique depth = width |
-| Dashed frame (r = 10 px) | a module (group of nodes) | title top-left, `×N` badge on the top-right corner |
+| Dashed frame (r = 10 px) | a module (group of nodes), or one pass of a loop | title top-left (none for a loop), badge on the top-right corner: `×N`, or `×N steps` if the same layers run again |
+| Cards behind a box or frame | copies that work side by side (experts, attention heads) | one card for two copies, two for more, each 5 px to the right and down; `×N` on the corner |
 
 The category gives a node its default shape. A node can override the shape and keep its
 colour: a convolutional encoder is a `conv` node drawn as a trapezoid.
@@ -115,7 +116,8 @@ wins, so no font has to be bundled. Labels support `x_{t-1}` (subscript) and `h^
 are never mangled.
 
 Formatting conventions: `3×3` kernels, `64×56×56` shapes (C×H×W, channels first, batch
-omitted), `512→2048` for width changes, `p = 0.5` for probabilities, `s2`, `d2` and `g32` for
+omitted), `?×64` where a size differs between the copies that a box stands for, `512→2048` for
+width changes, `p = 0.5` for probabilities, `s2`, `d2` and `g32` for
 a stride of 2, a dilation of 2 and 32 groups (left out when 1), and the activation after a
 comma ("64, s2, ReLU").
 
@@ -129,7 +131,8 @@ comma ("64, s2, ReLU").
   wires turn and need more room. Rows wrapped from a long figure are 40 px apart; frames are
   padded by 10 px, with 16 px for a title.
 - **Direction:**
-  - feed-forward chains run left → right (and wrap into rows when wider than the page);
+  - feed-forward chains run left → right (and wrap into rows when wider than the page, between
+    residual blocks where these fit in a row);
   - deep stacks of identical blocks (Transformer, ResNet stage) run top → bottom;
   - unrolled recurrence puts time on the x-axis and layer depth on the y-axis (input at the
     bottom).
@@ -150,6 +153,10 @@ comma ("64, s2, ReLU").
 | **L2 layers** (default) | every layer, activations folded | Conv → BN → ReLU → … ⊕ |
 | L3 operators | framework operators and parameters | conv2d, sub, div, mul, add |
 | L4 cell internals | gates and point-wise ops, with equations | LSTM / GRU cell |
+
+Between L1 and L2, a large network can close its modules at any depth (`level="depth 3"`).
+`level="auto"` takes the most detail with which the box names keep 7 pt in print or 10 pt on a
+slide.
 
 | View | Node semantics | Default for |
 |---|---|---|

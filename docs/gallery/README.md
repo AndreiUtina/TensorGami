@@ -3,7 +3,8 @@
 Every figure on this page is drawn **automatically** from a PyTorch model with `tg.draw`: the
 model is traced, simplified to the chosen level and laid out; nothing is positioned by hand.
 The models are the small reference implementations in [`tests/models/`](../../tests/models/),
-one per family (CNN, LSTM, ConvLSTM, cGAN, VAE, Transformer, pix2pix), and AlexNet from
+one per family (CNN, LSTM, ConvLSTM, cGAN, VAE, Transformer, pix2pix) and two with loops in their
+code (a mixture of experts, a Fourier neural operator), and AlexNet from
 [`examples/alexnet.py`](../../examples/alexnet.py). Every figure exists in each built-in
 style: `default` on this page, [`origami/`](origami/) and [`origami-extended/`](origami-extended/)
 below.
@@ -54,7 +55,7 @@ an extra input, and the adversarial loss with dashed training arrows back to bot
 
 Layer by layer, top to bottom:
 
-<img src="cgan-layers.svg" alt="cGAN, layers" width="420">
+<img src="cgan-layers.svg" alt="cGAN, layers" width="590">
 
 ## VAE
 
@@ -77,7 +78,7 @@ top layer feeds the 1×1 convolution.
 ![ConvLSTM, unrolled](convlstm.svg)
 
 With `view="block"` each layer is one cell, drawn once with its recurrent h/c state loops
-(■ = one-step delay) and marked ×3 for the three time steps.
+(■ = one-step delay) and marked "×3 steps".
 
 ![ConvLSTM, folded](convlstm-folded.svg)
 
@@ -112,6 +113,24 @@ GAN loss trains both networks, the L1 loss between fake and real B the generator
 
 ![Transformer](transformer.svg)
 
+## Loops in the code: one drawn for all
+
+What a loop in `forward` repeats is drawn once as well, though no module encloses it. In a mixture
+of experts, eight equal networks work side by side on the same input. One of them is drawn, on top
+of a pile of cards, marked ×8:
+
+![Mixture of experts](mixture-of-experts.svg)
+
+(Here every expert reads all tokens. Where a router sends each token to some of them, they fold as
+well, but one that gets no token of the example input does not run, so it is not counted.)
+
+The Fourier neural operator loops over two lists of layers at once, so what repeats has no name of
+its own. A frame without one holds a single pass, marked ×4:
+
+![Fourier neural operator](fourier-operator.svg)
+
+If each pass runs the same layers again, as in the ConvLSTM above, the badge says "×3 steps".
+
 ## AlexNet
 
 From [`examples/alexnet.py`](../../examples/alexnet.py): torchvision's AlexNet traced on one
@@ -134,9 +153,9 @@ original paper; the dense layers are bars.
 From [`examples/resnet.py`](../../examples/resnet.py): torchvision's ResNet-18 at the layer
 level. A figure wider than `wrap_width` (1100 px by default) wraps into rows that read like
 lines of text, and so does a frame wider than the room it has: each stage holds its two
-residual blocks one above the other. A row only ends where a single wire continues, so a
-residual block, with its skip alongside, is never split. (Above, AlexNet's `features` wraps
-the same way.)
+residual blocks one above the other. A row ends where a single tensor goes on, so a residual
+block, with its skip alongside, stays whole. (Above, AlexNet's `features` wraps the same way.)
+Only a block too long for a row wraps inside; there all the tensors in flight go on side by side.
 
 ![ResNet-18](resnet18.svg)
 
@@ -208,6 +227,12 @@ cannot fit shrinks only as much as it must, never taller than a page (`height=` 
 it may take), and says when its text gets small for print.
 
 ![AlexNet, 7 in wide](alexnet-paper.svg)
+
+A deeper network has too many layers for that. With `level="auto"` its modules close, innermost
+first, until the box names have at least 7 pt (on a slide: 10 pt). At this width ResNet-18 shows
+its residual blocks, but not their layers; `fig.level` says so: `"depth 2"`.
+
+![ResNet-18, 7 in wide, as much detail as is easy to read](resnet18-paper.svg)
 
 ## Animations
 

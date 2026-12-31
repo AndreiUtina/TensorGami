@@ -7,6 +7,9 @@ See ADR-0002. A :class:`Graph` holds
 * :class:`Group` — one *invocation* of a module, arranged as a tree (the module hierarchy);
 * :class:`Repeat` — structurally identical groups (stacked layers or recurrent time steps).
 
+A folded graph draws copies once: a group's ``count`` says how many it stands for, and its
+``repeat`` how they work together (:class:`RepeatKind`).
+
 Nothing here knows about PyTorch or about drawing.
 """
 
@@ -27,6 +30,14 @@ ParamValue: TypeAlias = int | float | str | bool | None | tuple["ParamValue", ..
 
 ROOT = ""  # id of the root group (the model itself)
 INPUT_OP, OUTPUT_OP = "input", "output"
+
+
+class RepeatKind(StrEnum):
+    """How copies of one structure work together."""
+
+    LAYERS = "layers"  # one after another, each with weights of its own (Transformer layers)
+    TIME = "time"  # the same modules called again on what they made before (RNN steps)
+    PARALLEL = "parallel"  # side by side, their results joined (experts, attention heads)
 
 
 def _frozen(mapping: Mapping[str, object] | None) -> Mapping[str, object]:
@@ -75,7 +86,11 @@ class Node:
 
 @dataclass(frozen=True)
 class Edge:
-    """A tensor from ``source``'s output ``source_port`` to ``target``'s input ``target_port``."""
+    """A tensor from ``source``'s output ``source_port`` to ``target``'s input ``target_port``.
+
+    ``through`` names what the trace has between the two that is no box of its own any more (a
+    slice, a transpose, an activation), each with its settings. It is not drawn, but two copies
+    that differ in it are no copies."""
 
     source: str
     target: str
@@ -83,6 +98,7 @@ class Edge:
     source_port: int = 0
     target_port: int = 0
     shape: Shape | None = None
+    through: tuple[ParamValue, ...] = ()
 
     def __post_init__(self) -> None:
         if self.shape is not None:
@@ -102,6 +118,9 @@ class Group:
     label: str = ""
     category: OpCategory | None = None  # explicit override, e.g. a custom recurrent cell
     count: int = 1  # > 1: stands for N identical invocations (a folded ×N repeat)
+    repeat: RepeatKind | None = None  # with a count: how the N work together
+    #: what each of the N held, nodes and groups by id, place by place: first the one that stays
+    folded: tuple[tuple[str, ...], ...] = ()
 
     @property
     def is_root(self) -> bool:
@@ -111,6 +130,11 @@ class Group:
     def display_label(self) -> str:
         return self.label or self.type_name
 
+
+# One pass of a loop written in ``forward``, which no module encloses: a group of type LOOP holds
+# its boxes once for all passes (``count``). It has no name, and is no level of the modules'
+# hierarchy: "depth 1" closes the modules inside it, too.
+LOOP = "loop"
 
 # Unrolled recurrence: a group of type UNROLLED is a time × layer grid; its nodes carry their
 # place in ``params``: STEP (0-based), LAYER (0 = reads the input) and ROLE ("cell", or "in" /
@@ -141,11 +165,6 @@ TRAINS = "trains"
 # model is a top-level group, and levels of detail count from the models (level 0: each model
 # one box).
 MODELS = "models"
-
-
-class RepeatKind(StrEnum):
-    LAYERS = "layers"  # different modules with identical structure (Transformer layers)
-    TIME = "time"  # the same module called repeatedly with state passed along (RNN cells)
 
 
 @dataclass(frozen=True)
@@ -294,8 +313,8 @@ class Graph:
         return tuple(chain)
 
     def depth(self, group_id: str) -> int:
-        """0 for the root, 1 for its children, …"""
-        return len(self.ancestors(group_id))
+        """How many modules are around a group: 0 for the root, 1 for its children, …"""
+        return sum(g.type_name != LOOP for g in self.ancestors(group_id))
 
     def summary(self, *, max_rows: int | None = None) -> str:
         """Plain-text table of the nodes (see :func:`tensorgami.ir.summary.summarize`)."""

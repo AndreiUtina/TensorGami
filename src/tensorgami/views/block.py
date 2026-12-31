@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import dataclasses
 
-from tensorgami.ir import Graph, RepeatKind
+from tensorgami.ir import LOOP, Graph, RepeatKind
 from tensorgami.layout import Direction, LayoutOptions, layout
 from tensorgami.scene import Scene
 from tensorgami.style import Theme
 from tensorgami.transforms import (
+    Depth,
     DetectRecurrence,
     FoldIntoPrevious,
     Level,
@@ -23,6 +24,26 @@ from tensorgami.transforms.volume import MarkVolumes
 from tensorgami.views.base import View
 from tensorgami.vocabulary import OpCategory
 
+#: a U this much longer than a row (of the usual length, at least) is harder to read than rows
+U_MOST = 1.8
+
+
+def _draw_u(shown: Graph, theme: Theme, options: LayoutOptions) -> tuple[Graph, Scene]:
+    """With nested encoder–decoder skips (U-Net) folded into a U, if ``options`` say so. The
+    levels of a U stay on one line each, so one with very long levels is drawn in rows instead,
+    unless ``options.u_levels`` asks for the U."""
+    if options.u_shape:
+        folded = FoldUShape(max_levels=options.u_levels).apply(shown)
+        if folded is not shown:
+            scene = layout(folded, theme, options)
+            if options.direction is Direction.LEFT_RIGHT:
+                length, row, usual = scene.width, options.wrap_width, LayoutOptions.wrap_width
+            else:
+                length, row, usual = scene.height, options.wrap_height, LayoutOptions.wrap_height
+            if options.u_levels or row is None or length <= U_MOST * max(row, usual):
+                return folded, scene
+    return shown, layout(shown, theme, options)
+
 
 class BlockView:
     """Boxes and wires: one box per stage, layer or operation (by level) in a layered layout.
@@ -32,12 +53,9 @@ class BlockView:
     name = "block"
 
     def draw(
-        self, graph: Graph, theme: Theme, *, level: Level, options: LayoutOptions
+        self, graph: Graph, theme: Theme, *, level: Level | Depth, options: LayoutOptions
     ) -> tuple[Graph, Scene]:
-        shown = simplify(graph, level)
-        if options.u_shape:
-            shown = FoldUShape(max_levels=options.u_levels).apply(shown)
-        return shown, layout(shown, theme, options)
+        return _draw_u(simplify(graph, level), theme, options)
 
 
 class UnrolledView:
@@ -51,7 +69,7 @@ class UnrolledView:
         self.max_steps = max_steps
 
     def draw(
-        self, graph: Graph, theme: Theme, *, level: Level, options: LayoutOptions
+        self, graph: Graph, theme: Theme, *, level: Level | Depth, options: LayoutOptions
     ) -> tuple[Graph, Scene]:
         steps = [pipeline_for(level, fold_time=False), UnrollRecurrence(self.max_steps)]
         shown = Pipeline(steps).apply(graph)
@@ -67,18 +85,15 @@ class VolumeView:
     name = "volume"
 
     def draw(
-        self, graph: Graph, theme: Theme, *, level: Level, options: LayoutOptions
+        self, graph: Graph, theme: Theme, *, level: Level | Depth, options: LayoutOptions
     ) -> tuple[Graph, Scene]:
         layer_parts = (OpCategory.ACTIVATION, OpCategory.REGULARIZATION, OpCategory.NORM)
         fold = FoldIntoPrevious(layer_parts, across=layer_parts)  # a volume is a layer's output
-        steps = [pipeline_for(level), fold, MarkVolumes()]
-        if options.u_shape:  # a U-Net's volumes descend and climb, as in the U-Net paper
-            steps.append(FoldUShape(max_levels=options.u_levels))
-        shown = Pipeline(steps).apply(graph)
+        shown = Pipeline([pipeline_for(level), fold, MarkVolumes()]).apply(graph)
         options = dataclasses.replace(
             options, direction=Direction.LEFT_RIGHT, shapes_on_edges=False
         )
-        return shown, layout(shown, theme, options)
+        return _draw_u(shown, theme, options)  # its volumes descend and climb, as in the paper
 
 
 class CellView:
@@ -91,7 +106,7 @@ class CellView:
     name = "cell"
 
     def draw(
-        self, graph: Graph, theme: Theme, *, level: Level, options: LayoutOptions
+        self, graph: Graph, theme: Theme, *, level: Level | Depth, options: LayoutOptions
     ) -> tuple[Graph, Scene]:
         shown = cell_figure(graph)
         if shown is None:
@@ -108,18 +123,23 @@ class CellView:
 class AutoView:
     """Picks the view that suits the captured graph, then draws with it (ADR-0007): the
     unrolled view when a module was called step after step with state passed between the
-    calls (a recurrent loop), the block view otherwise."""
+    calls (a recurrent loop), the block view otherwise. A loop that does more in each step
+    than call such modules has no place in a time × layer grid: the block view folds it."""
 
     name = "auto"
 
     def __init__(self, block: View, unrolled: View) -> None:
         self._block, self._unrolled = block, unrolled
 
-    def choose(self, graph: Graph) -> View:
-        loops = DetectRecurrence().apply(graph).repeats
-        return self._unrolled if any(r.kind is RepeatKind.TIME for r in loops) else self._block
+    def choose(self, graph: Graph, level: Level | Depth = Level.LAYERS) -> View:
+        repeats = DetectRecurrence().apply(graph).repeats
+        if not any(r.kind is RepeatKind.TIME for r in repeats):
+            return self._block
+        frames = [g.repeat for g in simplify(graph, level).groups if g.type_name == LOOP]
+        return self._block if RepeatKind.TIME in frames else self._unrolled
 
     def draw(
-        self, graph: Graph, theme: Theme, *, level: Level, options: LayoutOptions
+        self, graph: Graph, theme: Theme, *, level: Level | Depth, options: LayoutOptions
     ) -> tuple[Graph, Scene]:
-        return self.choose(graph).draw(graph, theme, level=level, options=options)
+        view = self.choose(graph, level)
+        return view.draw(graph, theme, level=level, options=options)

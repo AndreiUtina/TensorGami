@@ -200,6 +200,46 @@ def test_each_pass_shows_its_own_copy_of_a_stack(make, stacks):
         )
 
 
+class Looped(nn.Module):
+    """Loops in ``forward``: over lists of layers, over the same layers again, side by side."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.norms = nn.ModuleList(nn.LayerNorm(8) for _ in range(4))
+        self.layers = nn.ModuleList(nn.Linear(8, 8) for _ in range(4))
+        self.up, self.down = nn.Linear(8, 16), nn.Linear(16, 8)
+        self.heads = nn.ModuleList(
+            nn.Sequential(nn.Linear(8, 4), nn.Linear(4, 2)) for _ in range(5)
+        )
+
+    def forward(self, x):
+        for norm, layer in zip(self.norms, self.layers, strict=True):
+            x = x + layer(norm(x))
+        for _ in range(3):
+            x = x + self.down(torch.tanh(self.up(x)))
+        return torch.cat([head(x) for head in self.heads], -1)
+
+
+def test_each_pass_of_a_loop_shows_what_it_made():
+    """Of copies side by side, which run at once, the first shows for all."""
+    torch.manual_seed(0)
+    model, x, highest = Looped(), torch.randn(1, 8), {}
+    for name, module in model.named_modules():
+        if isinstance(module, nn.Linear):
+
+            def remember(module, inputs, out, name=name):
+                highest.setdefault(name, []).append(out.max().item())
+
+            module.register_forward_hook(remember)
+    model(x)
+    made = {name: list(values) for name, values in highest.items()}
+    fig = tg.draw(model, x, activations=True)
+    shown = {n.module: [a.high for a in fig.activations[n.id]] for n in fig.graph.nodes}
+    assert shown["layers.0"] == pytest.approx([made[f"layers.{k}"][0] for k in range(4)])
+    assert shown["down"] == pytest.approx(made["down"]) and len(made["down"]) == 3
+    assert shown["heads.0.1"] == pytest.approx(made["heads.0.1"]) and len(shown["heads.0.1"]) == 1
+
+
 def test_an_unrolled_recurrence_shows_each_step():
     make, example = REFERENCE["convlstm"]
     fig = tg.draw(make(), example(), activations=True)  # unrolled: a time × layer grid

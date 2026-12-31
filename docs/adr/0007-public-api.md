@@ -18,7 +18,7 @@ import tensorgami as tg
 fig = tg.draw(
     model,                    # torch.nn.Module (already loaded, any device)
     example_input,            # tensor | tuple of tensors | dict of keyword arguments
-    level=2,                  # 0 system … 4 cell internals
+    level=2,                  # 0 system … 4 cell internals | "depth 3" | "auto"
     view="auto",              # "block" | "volume" | "unrolled" | "cell" | "auto"
     style="default",          # "default" | "origami" | path of a TOML style (ADR-0008)
     overrides=None,           # {module path or type name: {"category": ..., "label": ...}}
@@ -46,6 +46,8 @@ Rules:
   state passed between calls, the block view otherwise.
   Implemented in step 11a: a traced loop over time (TIME repeat) gives the unrolled view; a
   fused `nn.LSTM` is one call, so it stays a block unless `view="unrolled"` is asked for.
+  Since 2026-12-31, a loop whose steps do more than call recurrent modules is folded in the block
+  view instead: the time × layer grid has no place for the rest of a step.
 
 Extension points: `annotations=` for loss terms and extra inputs (FR11) and a mapping of
 several models with `links=` for cGANs — both implemented in step 11e (`tg.Loss`, `tg.Input`,
@@ -58,6 +60,15 @@ largest once it fills the page, centred on the page's proportions. The `Figure` 
 (`fig.fitted`, `fig.inches`) and is saved at its size; at its natural size otherwise.
 `tg.draw(..., width="3.5in")` (step 13b) fits a width in a document the same way, but keeps the
 style's text size at most and lets the height follow (up to `height=`, a page by default).
+
+*As much detail as is easy to read (2026-12-31):* `level="auto"` leaves the detail to the place
+where the figure goes: box names of at least 7 pt at a `width`, 10 pt on a slide; without either, a
+figure that fits a screen. It tries the levels from much to little: every layer, then the modules
+closed at one depth less each time, down to the stages. At each it also turns the figure, unless
+`direction` or a wrap length is given, and draws a U in rows. The first that is readable wins; if
+none is, the stages, with a warning. `fig.level` names the choice (`"layers"`, `"depth 3"`,
+`"stages"`), and `level=` accepts that name. It is an option and not the default, so that the same
+call shows the same detail everywhere.
 
 *Animations (2026-10-17, step 14a):* `fig.animate()` returns a `tg.Animation` over the same
 scene: a timeline of steps (the order data reaches the nodes, a ×N block once per pass) and

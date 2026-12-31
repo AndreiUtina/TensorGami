@@ -3,6 +3,7 @@ steps, and its playback as an animated SVG and a player (roadmap steps 14a, 14b,
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import shutil
 import xml.etree.ElementTree as ET
@@ -12,7 +13,7 @@ from ir_fixtures import convlstm, transformer, unet
 
 from tensorgami.api.animation import Animation, timeline
 from tensorgami.api.figure import Figure
-from tensorgami.ir import GraphBuilder
+from tensorgami.ir import LOOP, GraphBuilder, RepeatKind
 from tensorgami.layout import layout
 from tensorgami.render import Emphasis, FrameState, render_svg
 from tensorgami.transforms import simplify
@@ -65,6 +66,46 @@ def test_a_repeated_block_plays_its_passes(theme):
     passes = [s.badges[block.id] for s in steps if block.id in s.badges]
     each = len(passes) // 3
     assert each > 1 and passes == [f"{k}/3" for k in (1, 2, 3) for _ in range(each)]
+
+
+def loop(kind: RepeatKind):
+    """x → [a → b] ×3 → out, in a frame around no module; over time, b's result goes back to a."""
+    b = GraphBuilder("loop")
+    x = b.input((1, 8))
+    frame = b.group("loop:n1", LOOP, module="")
+    first, last = (b.node("Linear", category=C.LINEAR, group=frame, outputs=[(1, 8)]) for _ in "ab")
+    b.chain([x, first, last])
+    if kind is RepeatKind.TIME:
+        b.edge(last, first, EdgeKind.STATE)
+    b.output(last)
+    graph = b.build()
+    groups = (dataclasses.replace(g, count=3, repeat=kind) if g.id else g for g in graph.groups)
+    return dataclasses.replace(graph, groups=tuple(groups)), first, last
+
+
+@pytest.mark.parametrize("kind", RepeatKind)
+def test_copies_side_by_side_run_once_all_others_pass_by_pass(theme, kind):
+    graph, first, last = loop(kind)
+    anim = figure(graph, theme).animate()
+    order = [(step.active, *step.badges.values()) for step in anim.steps]
+    if kind is RepeatKind.PARALLEL:
+        assert [run for run in order if first in run[0] or last in run[0]] == [
+            ({first},),
+            ({last},),
+        ]
+        return
+    passes = [({node}, f"{k}/3") for k in (1, 2, 3) for node in (first, last)]
+    assert [run for run in order if first in run[0] or last in run[0]] == passes
+    # into each later pass: over time from the state, in a stack from where the frame begins
+    edges = anim.figure.scene.edges
+    into = [f for f in anim if any(edges[e].target == first for e in f.pulses)]
+    back = [f for f in anim if any(edges[e].kind is EdgeKind.STATE for e in f.pulses)]
+    halfway = [any(start > 0 for start in f.starts.values()) for f in into]
+    if kind is RepeatKind.TIME:
+        assert {anim.steps[f.step + 1].badges["loop:n1"] for f in back} == {"2/3", "3/3"}
+        assert not any(halfway)
+    else:
+        assert not back and any(halfway) and not halfway[0]
 
 
 def test_blocks_in_a_u_play_their_passes_one_level_after_the_other(theme):

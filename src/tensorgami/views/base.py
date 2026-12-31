@@ -8,7 +8,7 @@ from tensorgami.ir import Graph
 from tensorgami.layout import LayoutOptions
 from tensorgami.scene import Scene
 from tensorgami.style import Theme
-from tensorgami.transforms import Level
+from tensorgami.transforms import Depth, Level
 
 
 class View(Protocol):
@@ -21,5 +21,5 @@ class View(Protocol):
     name: str
 
     def draw(
-        self, graph: Graph, theme: Theme, *, level: Level, options: LayoutOptions
+        self, graph: Graph, theme: Theme, *, level: Level | Depth, options: LayoutOptions
     ) -> tuple[Graph, Scene]: ...

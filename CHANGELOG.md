@@ -9,10 +9,32 @@ versions).
 
 ### Added
 
+- `level="auto"` shows as much of a network as is easy to read where the figure goes: with box
+  names of at least 7 pt at a given `width`, 10 pt on a slide, or a figure that fits the screen.
+  Its modules close, innermost first, until that is so; if it helps, the figure is turned, or a
+  U-Net drawn in rows. `fig.level` says what was chosen.
+- Levels between stages and layers: `level="depth 3"` closes the modules three levels deep.
+- Loops in `forward` are drawn once, also where no module encloses what they repeat:
+  - copies side by side (the experts of a mixture, the heads of an attention layer) as a pile of
+    cards, ×8;
+  - layers one after another (a loop over module lists) in a frame without a name, ×4;
+  - steps that run the same layers again (a solver, a decoder) in such a frame, "×4 steps". A green
+    arrow shows what a step hands to the next, where the frame alone does not say it.
+- Experts that each get some of the tokens fold as well. How many they get depends on the input, so
+  the shapes say `?` for that size.
 - The dilation of a convolution in its label: `64, d2`, like `s2` for a stride of 2.
 
 ### Changed
 
+- Rows (top → bottom: columns) can end anywhere. A skip connection that runs along the whole
+  network used to turn wrapping off, so a large network could be 25,000 px wide; now the tensors
+  in flight go on side by side into the next row. A residual block still stays whole if it fits in
+  a row.
+- Frames wrap in the room that the input, the output and the frames around them leave, so that
+  frames inside frames keep to `wrap_width`. So do the residual blocks in a U; one whose levels are
+  far too long for the page is drawn in rows, unless `u_levels` is given.
+- Figures for a slide or a `width` have larger text, most of all in narrow columns, or take less of
+  the page with text of about the same size.
 - Every tensor has a line of its own. Between two columns or rows the wires run side by side,
   8 px apart, and the gap widens when they need more room; only wires that end at the same box
   join on the way there. No wire comes closer than 8 px to the edge of the figure.
@@ -24,15 +46,32 @@ versions).
 - Only true copies fold into one frame marked ×N. Blocks whose settings differ are drawn one by
   one: a 1×1 convolution before a depthwise 3×3 one, dilations of 1, 2, 4 and 8, coupling
   layers that take turns with the halves of their input, attention over rows and then columns.
-  Dropout rates and other decimal numbers may follow the depth, and the folded box then leaves
-  them out instead of showing the first copy's.
+  Dropout rates and other decimal numbers may follow the depth, and so may the factor in `2**i * x`;
+  the folded box then leaves them out instead of showing the first copy's.
 - A frame ×N ends at a copy that feeds another part of the network, and holds only copies with
   the same inputs (not a first layer that alone reads a mask), so every wire starts and ends
   where it really does.
 - A block repeated ×N keeps its frame and its count inside a U.
+- A block called step after step is marked "×3 steps"; ×3 alone means three blocks.
+- `view="auto"` unrolls a loop over time only if its steps do nothing but call recurrent modules. A
+  decoder that reads its own last word, for example, is folded; `view="unrolled"` still unrolls it.
+- The first of several equal `nn.Sequential` blocks lends them the name of their list (`experts`),
+  not its own number.
+- Operations whose result nothing needs, such as a mask that is made and not used, are left out,
+  and `out[rows] += x` is one box instead of three. (`level="operators"` still shows all of them.)
+- In a frame that is wider than its content because of its badge, the content stands in the middle.
 
 ### Fixed
 
+- A loop in which other layers take part between the steps of an `nn.GRUCell` or `nn.LSTMCell`
+  stopped with an error ("data-flow cycle").
+- A stack whose layers all add what the first one reads (`h = layer(h) + x`, as in GCNII) looked like
+  a plain residual stack. A green arrow now shows what goes from layer to layer.
+- A module that hands a state on to its next step lost the arrow for it when it was closed
+  (`level="stages"`).
+- A skip connection that starts before a dropout layer was drawn from behind it.
+- The unrolled view of a long sequence leaves out the steps in the middle, but still drew the layers
+  that read them: 30 boxes beside 4 steps.
 - Wires could run through boxes where one tensor goes to many places: the time step of a
   diffusion U-Net, the routing weights of Mixtral, the encoder's output in T5. So could the state
   that a loop feeds back, and the arrow from a loss to what it trains.

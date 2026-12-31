@@ -21,7 +21,7 @@ from collections import Counter, defaultdict
 from itertools import pairwise
 
 from tensorgami.ir import U_LEVEL, U_SIDE, USHAPE, VOLUME
-from tensorgami.layout.layered import BLOCK_LAYOUTS, FC, Tensor, _Block, _Route, _Run
+from tensorgami.layout.layered import BLOCK_LAYOUTS, FC, SLACK, Room, Tensor, _Block, _Route, _Run
 from tensorgami.layout.tracks import (
     ABOVE,
     ACROSS,
@@ -38,18 +38,17 @@ from tensorgami.style import TextRole
 
 BUS = 8.0  # between the outermost wires above or below the rows and these
 TURN = 10.0  # beside a unit: where its wires turn towards another row
+LEAST = 0.3  # of the length of a row: the room each frame in it gets at least
 
 
 class _UShape:
     def __init__(self, run: _Run, group_id: str) -> None:
         self.run = run
         # the units of the rows: boxes, and modules with a frame, each laid out inside it
-        self.frames = {f"g:{c.id}": run.child(c) for c in run.g.children(group_id)}
+        modules = {f"g:{c.id}": c for c in run.g.children(group_id)}
         self.unit = {n.id: n.id for n in run.g.members(group_id)}  # node → the unit holding it
-        for key in self.frames:
+        for key in modules:
             self.unit |= {n.id: key for n in run.g.nodes_under(key[2:])}
-        self.size = {u: run.node_fc(u) for u in self.unit.values() if u not in self.frames}
-        self.size |= {key: (it.flow_size, it.cross_size) for key, it in self.frames.items()}
         sides: dict[int, dict[str, list[str]]] = defaultdict(lambda: defaultdict(list))
         for node in sorted(self.unit, key=run.exec.get):
             unit, params = self.unit[node], run.g.node(node).params
@@ -64,6 +63,10 @@ class _UShape:
             for unit in units
         }
         self.lines = [[*row["enc"], *row["bottom"], *row["dec"]] for row in self.rows]
+        self.size = {u: run.node_fc(u) for u in self.unit.values() if u not in modules}
+        room = self._room(run.rooms[group_id])
+        self.frames = {key: run.child(module, room) for key, module in modules.items()}
+        self.size |= {key: (it.flow_size, it.cross_size) for key, it in self.frames.items()}
         self.gap_before: dict[str, Channel] = {}
         for k, units in enumerate(self.lines):
             self.gap_before[units[0]] = ("start", k)
@@ -71,6 +74,21 @@ class _UShape:
         self.flow = dict.fromkeys(self.size, 0.0)
         self.line = [0.0] * len(self.rows)  # the centre line of each row
         self.length = 0.0
+
+    def _room(self, around: Room) -> Room:
+        """The room for each frame: an equal share of what the boxes leave free in their row, so
+        the U keeps to its own room. All frames get the same, so that equal ones look alike."""
+        shapes: dict[tuple[str, str], list[str]] = defaultdict(list)
+        for i, text in self.run.labels.items():
+            shapes[self._ends(i)].append(text)
+        shares = [around.wrap]
+        for units in self.lines:
+            boxes = [self.size[unit][0] for unit in units if unit in self.size]
+            if frames := len(units) - len(boxes):
+                gaps = [self.run.gap_beside(shapes[pair]) for pair in pairwise(units)]
+                shares.append((around.wrap - sum(boxes) - sum(gaps)) / frames)
+        share = max(min(shares), LEAST * around.wrap)
+        return Room(share, SLACK * share)
 
     def solve(self) -> _Block:
         self._sort_edges()

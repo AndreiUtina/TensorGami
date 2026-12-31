@@ -244,8 +244,8 @@
   <g class="tg-labels">
     <g visibility="hidden">
       <animate attributeName="visibility" dur="10.26s" repeatCount="indefinite" calcMode="discrete" values="visible;hidden" keyTimes="0;0.099415"/>
-      <rect x="258.95" y="6.75" width="26.35" height="18.5" rx="9.25" fill="#ffffff" stroke="#e0e3e8" stroke-width="1" stroke-linejoin="round"/>
-      <text x="272.12" y="19.68" font-family="'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10.5" font-weight="700" text-anchor="middle" fill="#d6d9dd">×3</text>
+      <rect x="227.78" y="6.75" width="57.52" height="18.5" rx="9.25" fill="#ffffff" stroke="#e0e3e8" stroke-width="1" stroke-linejoin="round"/>
+      <text x="256.54" y="19.68" font-family="'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10.5" font-weight="700" text-anchor="middle" fill="#d6d9dd">×3 steps</text>
     </g>
     <g visibility="hidden">
       <animate attributeName="visibility" dur="10.26s" repeatCount="indefinite" calcMode="discrete" values="hidden;visible;hidden" keyTimes="0;0.099415;0.19883"/>
@@ -264,13 +264,13 @@
     </g>
     <g visibility="visible">
       <animate attributeName="visibility" dur="10.26s" repeatCount="indefinite" calcMode="discrete" values="hidden;visible" keyTimes="0;0.397661"/>
-      <rect x="258.95" y="6.75" width="26.35" height="18.5" rx="9.25" fill="#ffffff" stroke="#64748b" stroke-width="1" stroke-linejoin="round"/>
-      <text x="272.12" y="19.68" font-family="'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10.5" font-weight="700" text-anchor="middle" fill="#334155">×3</text>
+      <rect x="227.78" y="6.75" width="57.52" height="18.5" rx="9.25" fill="#ffffff" stroke="#64748b" stroke-width="1" stroke-linejoin="round"/>
+      <text x="256.54" y="19.68" font-family="'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10.5" font-weight="700" text-anchor="middle" fill="#334155">×3 steps</text>
     </g>
     <g visibility="hidden">
       <animate attributeName="visibility" dur="10.26s" repeatCount="indefinite" calcMode="discrete" values="visible;hidden" keyTimes="0;0.397661"/>
-      <rect x="462.85" y="6.75" width="26.35" height="18.5" rx="9.25" fill="#ffffff" stroke="#e0e3e8" stroke-width="1" stroke-linejoin="round"/>
-      <text x="476.02" y="19.68" font-family="'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10.5" font-weight="700" text-anchor="middle" fill="#d6d9dd">×3</text>
+      <rect x="431.68" y="6.75" width="57.52" height="18.5" rx="9.25" fill="#ffffff" stroke="#e0e3e8" stroke-width="1" stroke-linejoin="round"/>
+      <text x="460.44" y="19.68" font-family="'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10.5" font-weight="700" text-anchor="middle" fill="#d6d9dd">×3 steps</text>
     </g>
     <g visibility="hidden">
       <animate attributeName="visibility" dur="10.26s" repeatCount="indefinite" calcMode="discrete" values="hidden;visible;hidden" keyTimes="0;0.397661;0.497076"/>
@@ -289,8 +289,8 @@
     </g>
     <g visibility="visible">
       <animate attributeName="visibility" dur="10.26s" repeatCount="indefinite" calcMode="discrete" values="hidden;visible" keyTimes="0;0.695906"/>
-      <rect x="462.85" y="6.75" width="26.35" height="18.5" rx="9.25" fill="#ffffff" stroke="#64748b" stroke-width="1" stroke-linejoin="round"/>
-      <text x="476.02" y="19.68" font-family="'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10.5" font-weight="700" text-anchor="middle" fill="#334155">×3</text>
+      <rect x="431.68" y="6.75" width="57.52" height="18.5" rx="9.25" fill="#ffffff" stroke="#64748b" stroke-width="1" stroke-linejoin="round"/>
+      <text x="460.44" y="19.68" font-family="'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10.5" font-weight="700" text-anchor="middle" fill="#334155">×3 steps</text>
     </g>
     <g visibility="visible">
       <animate attributeName="visibility" dur="10.26s" repeatCount="indefinite" calcMode="discrete" values="hidden;visible" keyTimes="0;0.099415"/>

@@ -9,9 +9,9 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from functools import partial
 
-from tensorgami.ir import MODELS, Graph, Group, Node
+from tensorgami.ir import LOOP, MODELS, Edge, Graph, Group, Node
 from tensorgami.transforms.base import collapse, summary_node
-from tensorgami.vocabulary import OpCategory
+from tensorgami.vocabulary import EdgeKind, OpCategory
 
 #: Categories that describe *what a block computes* (used to colour a collapsed block).
 _COMPUTE = frozenset(
@@ -58,15 +58,49 @@ def _group_summary(graph: Graph, g: Group, size: int, exits: list[tuple[str, int
 def _collapse_groups(graph: Graph, targets: list[Group]) -> Graph:
     units = {}
     removed: set[str] = set()
+    back: set[Edge] = set()
     for g in targets:
         members = {n.id for n in graph.nodes_under(g.id)}
         removed.update(child.id for child in graph.children(g.id))
         if len(members) <= 1 and not graph.children(g.id):
             continue  # already a single operation
         units[g.id] = (members, partial(_group_summary, graph, g, len(members)))
+        back.update(_to_the_next_pass(graph, g, members))
     if not units and not removed:
         return graph
-    return collapse(graph, units, removed_groups=removed)
+    return collapse(graph, units, removed_groups=removed, back=back)
+
+
+def _to_the_next_pass(graph: Graph, g: Group, members: set[str]) -> list[Edge]:
+    """The arrows from a module back to itself in the next pass of a loop that it is, or stands
+    in: they still tell something when it is closed. Those of the loops inside it do not."""
+    loops = [{n} for n in members if graph.node(n).count > 1]
+    loops += [
+        {n.id for n in graph.nodes_under(x.id)} for x in graph.descendants(g.id) if x.count > 1
+    ]
+
+    def calls(node_id: str) -> dict[str, int]:
+        node = graph.node(node_id)
+        around = (graph.group(node.group), *graph.ancestors(node.group))
+        return {x.module: x.call_index for x in (node, *around)}
+
+    def unrolled(e: Edge) -> bool:  # from one call of a module inside to the next
+        then = calls(e.target)
+        return any(then.get(module, call) != call for module, call in calls(e.source).items())
+
+    return [
+        e
+        for e in graph.edges
+        if e.kind is EdgeKind.STATE
+        and (ends := {e.source, e.target}) <= members
+        and not any(ends <= loop for loop in loops)
+        and not unrolled(e)
+    ]
+
+
+def _modules(graph: Graph, depth: int) -> list[Group]:
+    """The modules that deep in the model (a loop around some of them is no module)."""
+    return [g for g in graph.groups if graph.depth(g.id) == depth and g.type_name != LOOP]
 
 
 def _outermost(graph: Graph, selected: Callable[[Group], bool]) -> list[Group]:
@@ -106,7 +140,7 @@ class CollapseGroups:
 
     def apply(self, graph: Graph) -> Graph:
         depth = self.depth + (1 if MODELS in graph.metadata else 0)  # counted inside each model
-        return _collapse_groups(graph, [g for g in graph.groups if graph.depth(g.id) == depth])
+        return _collapse_groups(graph, _modules(graph, depth))
 
 
 class CollapseToSystem:
@@ -117,7 +151,7 @@ class CollapseToSystem:
 
     def apply(self, graph: Graph) -> Graph:
         if MODELS in graph.metadata:
-            return _collapse_groups(graph, [g for g in graph.groups if graph.depth(g.id) == 1])
+            return _collapse_groups(graph, _modules(graph, 1))
         members = {n.id for n in graph.nodes if not (n.is_input or n.is_output)}
         if not members:
             return graph

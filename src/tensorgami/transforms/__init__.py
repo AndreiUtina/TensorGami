@@ -9,12 +9,16 @@ from __future__ import annotations
 from tensorgami.transforms.base import GraphTransform, Pipeline
 from tensorgami.transforms.cleanup import (
     FoldIntoPrevious,
+    JoinIndexedSums,
     PruneEmptyGroups,
     RemoveConstants,
+    RemoveDeadEnds,
     RemoveLayoutOps,
+    RemoveZeroSums,
 )
 from tensorgami.transforms.collapse import CollapseCells, CollapseGroups, CollapseToSystem
-from tensorgami.transforms.levels import Level, pipeline_for, simplify
+from tensorgami.transforms.levels import Depth, Level, details, pipeline_for, simplify
+from tensorgami.transforms.loops import FoldLoops
 from tensorgami.transforms.recurrence import DetectRecurrence
 from tensorgami.transforms.repeats import DetectLayerRepeats, FoldRepeats
 
@@ -22,16 +26,22 @@ __all__ = [
     "CollapseCells",
     "CollapseGroups",
     "CollapseToSystem",
+    "Depth",
     "DetectLayerRepeats",
     "DetectRecurrence",
     "FoldIntoPrevious",
+    "FoldLoops",
     "FoldRepeats",
     "GraphTransform",
+    "JoinIndexedSums",
     "Level",
     "Pipeline",
     "PruneEmptyGroups",
     "RemoveConstants",
+    "RemoveDeadEnds",
     "RemoveLayoutOps",
+    "RemoveZeroSums",
+    "details",
     "pipeline_for",
     "simplify",
 ]

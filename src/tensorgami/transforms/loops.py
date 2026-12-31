@@ -1,0 +1,770 @@
+"""Loops written in ``forward``: the same boxes again and again, with no module around them.
+
+A loop leaves its mark in the trace: a run of boxes and modules that repeats. How its passes are
+wired says what kind of loop it is (:class:`~tensorgami.ir.RepeatKind`), and so how one of them
+can stand for all:
+
+* **side by side** (PARALLEL): no pass reads another, and one box takes the results of all: the
+  experts of a mixture, the heads of an attention layer;
+* **one after another** (LAYERS): each pass reads the one before, with weights of its own: a loop
+  over module lists;
+* **steps** (TIME): the same, with the same weights again: a solver, a decoder.
+
+That the boxes are the same is only a sign of a loop, so the rules are stricter here than for
+modules that repeat (:mod:`tensorgami.transforms.repeats`): the names of the modules have to
+match, too, and folding has to be worth a frame.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import re
+from collections import Counter, defaultdict
+from collections.abc import Hashable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from itertools import pairwise
+
+from tensorgami.ir import LOOP, MODELS, ROOT, Edge, Graph, Group, Node, ParamValue, RepeatKind
+from tensorgami.transforms.base import FROM_ZERO, rebuild, settings
+from tensorgami.transforms.cleanup import WEIGHTS, FoldIntoPrevious, dead_ends
+from tensorgami.transforms.repeats import (
+    WRITES,
+    does,
+    for_all,
+    name_for_all,
+    rows_found,
+    shaped,
+    signature,
+)
+from tensorgami.vocabulary import EdgeKind, OpCategory
+
+#: A frame without a name has to save at least so many boxes: three equal layers in a row are
+#: easier to read as three boxes.
+WORTH = 4
+
+#: How many boxes a search looks at in vain before it gives up. Equal boxes in an irregular wiring
+#: could be cut into passes in very many ways; real networks need a few thousand.
+PATIENCE = 50_000
+
+#: Merges that treat all their inputs alike, so that one wire from "×8" says it all. ``a - b`` or
+#: ``q @ k`` have to show which is which.
+JOINS = frozenset({"add", "mul", "maximum", "minimum", "cat", "concat", "concatenate"}) | {
+    "stack",
+    "hstack",
+    "vstack",
+    "dstack",
+}
+#: ``params`` key of a box that stands for a chain of writes, and so takes results one by one
+COLLECTS = "collects"
+#: Operations that take a part of a tensor: here each pass may take the next one
+SLICES = frozenset({"getitem", "select", "narrow"})
+#: Here each may ask for its own number: ``chosen == i``
+ASKS = frozenset({"eq", "ne"})
+
+Slot = tuple[int, int]  # a box, by its place in the pass, and which of its inputs
+Output = tuple[int, int]  # a box, by its place in the pass, and which of its outputs
+
+
+@dataclass(frozen=True)
+class _Item:
+    """A box, or a module with all it holds."""
+
+    nodes: tuple[str, ...]
+    does: Hashable  # equal for items that do the same
+    boxes: int  # how many of its nodes the figure draws
+    group: str = ""  # "" for a box
+
+
+@dataclass(frozen=True)
+class _Loop:
+    """Passes that one of them can stand for."""
+
+    passes: Sequence[Sequence[_Item]]
+    kind: RepeatKind
+    states: frozenset[Slot] = frozenset()  # inputs drawn as a loop back, from the pass before
+    joins: Mapping[str, str] = field(default_factory=dict)  # boxes that add up the results → one
+
+    @property
+    def saves(self) -> int:
+        """How many boxes folding saves, less the arrows back that it adds."""
+        boxes = sum(item.boxes for items in self.passes[1:] for item in items)
+        if self.kind is RepeatKind.PARALLEL:  # steps can add up inside just as well
+            boxes += len(self.joins) - len(set(self.joins.values()))
+        return boxes - len(self.states)
+
+    @property
+    def is_module(self) -> bool:
+        """Is a pass one module of several boxes? It has a frame and a name of its own."""
+        first, *others = self.passes[0]
+        return not others and first.group != "" and first.boxes > 1
+
+    def like(self, other: _Loop) -> bool:
+        """Do both do the same, equally often?"""
+        mine, others = ([item.does for item in loop.passes[0]] for loop in (self, other))
+        return (self.kind, self.saves) == (other.kind, other.saves) and mine == others
+
+
+class FoldLoops:
+    """Fold every loop into its first pass, marked ``count = N`` with its kind (``repeat``): on
+    the module itself, if a pass is one, else on a frame without a name (type ``LOOP``).
+
+    Loops inside a loop fold too. ``depth``: look only into modules above that depth, where those
+    below are drawn closed. A stack of modules and a recurrence of single cells are left to
+    :class:`~tensorgami.transforms.FoldRepeats` and to the unrolled view.
+
+    It has to run before activations are folded into their layers: whether one could be may
+    differ from the first pass to the next."""
+
+    name = "fold-loops"
+
+    def __init__(
+        self,
+        depth: int | None = None,
+        *,
+        layers: bool = True,
+        time: bool = True,
+        closed: Iterable[OpCategory] = (),
+    ) -> None:
+        self.depth = depth
+        self.layers, self.time = layers, time
+        self.closed = frozenset(closed)  # modules of these kinds are drawn as one box anyway
+
+    def apply(self, graph: Graph) -> Graph:
+        for folded in self.steps(graph):
+            graph = folded
+        return graph
+
+    def steps(self, graph: Graph) -> Iterator[Graph]:
+        """The graph after each loop that is folded, one by one."""
+        models = MODELS in graph.metadata  # several models: each stays what it is
+        waiting = [g.id for g in graph.children(ROOT)] if models else [ROOT]
+        while waiting:
+            around, last = waiting.pop(), None
+            while (loop := self._next(graph, around, last)) is not None:
+                graph, last = _fold(graph, around, loop), loop
+                yield graph
+            for child in graph.children(around):
+                depth = graph.depth(child.id) - models
+                shown = self.depth is None or depth < self.depth or child.type_name == LOOP
+                if shown and child.category not in self.closed:
+                    waiting.append(child.id)
+
+    def _next(self, graph: Graph, around: str, last: _Loop | None) -> _Loop | None:
+        """The loop to fold next: the one that saves the most boxes. If more are just like the
+        last one, they go first: they may be parts of a loop whose passes look equal only when
+        all of them are folded. Branches side by side go before all others: with their sum
+        between them they look like a chain."""
+        items = _items(graph, around)
+        chains = _chains(graph, items)
+        apart = [item for item in items if not chains.keys() >= set(item.nodes)]
+        found = [
+            loop
+            for order in ([items, apart] if chains else [items])
+            for loop in _loops(graph, order, chains)
+        ]
+        by_branch = _loops(graph, _by_branch(graph, apart), chains)
+        parallel = [loop for loop in (*found, *by_branch) if loop.kind is RepeatKind.PARALLEL]
+        serial = [loop for loop in found if loop.kind is not RepeatKind.PARALLEL]
+        for loops in (parallel, serial):
+            left: set[str] = set()  # what belongs to loops that are not folded here
+            ready: list[_Loop] = []
+            for loop in sorted(loops, key=lambda x: -x.saves):  # of equal ones, the first
+                nodes = {n for items in loop.passes for item in items for n in item.nodes}
+                if left.isdisjoint(nodes) and (loop.saves >= WORTH or loop.is_module):
+                    wanted = self.time if loop.kind is RepeatKind.TIME else self.layers
+                    if wanted and not _is_repeat(graph, loop):
+                        ready.append(loop)
+                    else:
+                        left |= nodes
+            if ready:
+                return next((loop for loop in ready if last and loop.like(last)), ready[0])
+        return None
+
+
+def _is_repeat(graph: Graph, loop: _Loop) -> bool:
+    """Is it a stack of modules or a recurrence of cells, with nothing between them? Those have
+    rules, and a view, of their own. (A stack that needs an arrow back is a loop, too.)"""
+    if loop.kind is RepeatKind.LAYERS and loop.states:
+        return False
+    known = [set(r.groups) for r in graph.repeats]
+
+    def called_again(a: _Item, b: _Item) -> bool:
+        return any(
+            e.kind is EdgeKind.STATE and e.target in b.nodes and graph.node(n).module
+            for n in a.nodes
+            for e in graph.out_edges(n)
+        )
+
+    return all(
+        any({a.group, b.group} <= copies for copies in known) or called_again(a, b)
+        for one, following in pairwise(loop.passes)
+        for a, b in zip(one, following, strict=True)
+        if a.boxes
+    )
+
+
+# --------------------------------------------------------------------------- finding loops
+
+
+def _items(graph: Graph, around: str) -> list[_Item]:
+    """What a module holds, in the order it ran, but for the inputs and outputs of the figure."""
+    place = {n.id: i for i, n in enumerate(graph.nodes)}
+    found, no_box = rows_found(graph), {*FoldIntoPrevious().boxes(graph), *dead_ends(graph)}
+
+    def item(nodes: Sequence[Node], what: Hashable, module: str, group: str = "") -> _Item:
+        # names that differ in more than a number (``mu``, ``logvar``) mean different things
+        name = re.sub(r"\d+", "#", module)
+        boxes = sum(n.id not in no_box for n in nodes)
+        return _Item(tuple(n.id for n in nodes), (what, name), boxes, group)
+
+    items = [
+        item([n], does(_without_number(n), found), n.module)
+        for n in graph.members(around)
+        if not (n.is_input or n.is_output)
+    ]
+    items += [
+        item(nodes, signature(graph, g.id, found), g.module, g.id)
+        for g in graph.children(around)
+        if (nodes := graph.nodes_under(g.id))
+    ]
+    return sorted(items, key=lambda item: place[item.nodes[0]])
+
+
+def _number(node: Node) -> tuple[int, ...]:
+    args = node.params.get("args", ())
+    asks = node.op in ASKS and all(type(value) is int for value in args)
+    return tuple(args) if asks else ()
+
+
+def _without_number(node: Node) -> Node:
+    if not _number(node):
+        return node
+    params = {k: v for k, v in node.params.items() if k != "args"}
+    return dataclasses.replace(node, params=params)
+
+
+def _chains(graph: Graph, items: list[_Item]) -> dict[str, str | None]:
+    """Boxes that may stand between the passes of a loop → the last of them.
+
+    ``a + b + c + …`` is one sum, though the trace has a ``+`` for each. If it adds up copies,
+    one is drawn for all (:func:`_joins`). The same for a ``cat`` that grows, and for writes into
+    one tensor, which put results together like ``stack``. None for what nothing needs: the check
+    whether an expert got any tokens."""
+    before, kinds = _running(graph, items), _kinds(graph, items)
+    does = {n: (item.does, i) for item in items for i, n in enumerate(item.nodes)}
+    chains: dict[str, str | None] = dict.fromkeys(dead_ends(graph))
+    passed_on = set(before.values())
+    ends = [n for n in before if n not in passed_on]
+    while ends:
+        total: str | None = ends.pop()
+        chain: list[str] = []
+        terms: list[Edge] = []
+        while total:
+            chain.append(total)
+            reads, total = graph.in_edges(total), before.get(total)
+            if total and kinds[total] in {kinds.get(e.source) for e in terms}:
+                ends.append(total)  # not the total so far, but the first of the sums it adds up
+                total = None
+            terms += [e for e in reads if e.source != total]
+        same = Counter((does[e.source], e.source_port) for e in terms if e.source in does)
+        if len(chain) > 1 and max(same.values(), default=0) > 1:
+            chains |= dict.fromkeys(chain, chain[0])
+    return chains
+
+
+def _kinds(graph: Graph, items: list[_Item]) -> dict[str, int]:
+    """What each box does, as a number. Sums also differ by what they add up: ``a(x) + b(x)`` is
+    the same in all passes, but not the total that it is added to."""
+    numbers: dict[Hashable, int] = {}
+    kinds: dict[str, int] = {}
+    for item in items:
+        for i, n in enumerate(item.nodes):
+            terms: Hashable = None
+            if not item.group and graph.node(n).op.rstrip("_") in JOINS | WRITES:
+                added = Counter(kinds.get(e.source, e.source) for e in graph.in_edges(n))
+                terms = frozenset(added.items())
+            kinds[n] = numbers.setdefault((item.does, i, terms), len(numbers))
+    return kinds
+
+
+def _running(graph: Graph, items: list[_Item]) -> dict[str, str]:
+    """Each ``+`` in a sum of several terms → the one before, whose result it takes further. If
+    both of its inputs are sums, that is the longer one; equally long ones are terms."""
+    before: dict[str, str] = {}
+    length: dict[str, int] = {}  # of the sum so far
+    for n in (graph.node(item.nodes[0]) for item in items if not item.group):
+        op, reads = n.op.rstrip("_"), graph.in_edges(n.id)
+        if op in WRITES:
+            reads = reads[:1]  # the tensor that it writes into
+        elif op not in JOINS or n.category is not OpCategory.MERGE:
+            continue
+        sums = {
+            e.source: length[e.source]
+            for e in reads
+            if e.source in length
+            and not e.through
+            and len(graph.out_edges(e.source)) == 1
+            and (m := graph.node(e.source)).op.rstrip("_") == op
+            and (op in WRITES or settings(m) == settings(n))  # along the same axis
+        }
+        longest = max(sums.values(), default=0)
+        length[n.id] = longest + 1
+        found = [source for source, size in sums.items() if size == longest]
+        if len(found) == 1 and not n.params.get(FROM_ZERO):
+            before[n.id] = found[0]
+    return before
+
+
+def _by_branch(graph: Graph, items: list[_Item]) -> list[_Item]:
+    """The same items, branch by branch, however they ran: ``[g(y) for y in [f(x) …]]`` does all
+    the ``f`` first. What a single other item reads comes right before that one."""
+    index = {n: i for i, item in enumerate(items) for n in item.nodes}
+    before: dict[int, list[int]] = defaultdict(list)  # item → those only it reads
+    for i, item in enumerate(items):
+        readers = {index.get(e.target, -1) for n in item.nodes for e in graph.out_edges(n)}
+        readers = {r for r in readers if r == -1 or r > i}  # but for the arrows of a folded loop
+        before[readers.pop() if len(readers) == 1 else -1].append(i)
+    branch: list[list[_Item]] = []
+    for i, item in enumerate(items):
+        branch.append([x for j in before[i] for x in branch[j]] + [item])
+    ordered = [x for j in before[-1] for x in branch[j]]
+    return ordered if ordered != items else []
+
+
+def _runs(kinds: Sequence[int]) -> Iterator[tuple[int, int, int]]:
+    """(start, period, length) of each stretch that repeats after ``period`` items."""
+    for period in range(1, len(kinds) // 2 + 1):
+        start = 0
+        for i in range(len(kinds) - period + 1):
+            if i < len(kinds) - period and kinds[i] == kinds[i + period]:
+                continue
+            if i - start >= period:
+                yield start, period, i - start + period
+            start = i + 1
+
+
+def _loops(graph: Graph, items: list[_Item], chains: dict[str, str | None]) -> Iterator[_Loop]:
+    """In each run, the most passes that one can stand for."""
+    numbers: dict[Hashable, int] = {}
+    kinds = [numbers.setdefault(item.does, len(numbers)) for item in items]
+    index = {n: i for i, item in enumerate(items) for n in item.nodes}
+    whole: list[tuple[int, int, int]] = []  # runs that are one loop from end to end
+    in_vain = 0
+    for start, period, length in _runs(kinds):
+        end = start + length
+        if any(period % p == 0 and a <= start and end <= b for a, b, p in whole):
+            continue  # the same loop again, two or more passes taken for one
+        best: _Loop | None = None
+        for first in _starts(graph, items, index, start, period, length):
+            most = (end - first) // period
+            if most <= (len(best.passes) if best else 1):
+                break
+            passes = [items[first + k * period : first + (k + 1) * period] for k in range(most)]
+            found = _longest(graph, passes, chains, best)
+            if found is best:
+                in_vain += most * period
+                if in_vain > PATIENCE:
+                    break
+            best = found
+            if best and len(best.passes) == most:
+                whole.append((start, end, period))
+                break
+        if best:
+            yield best
+        if in_vain > PATIENCE:
+            return
+
+
+def _starts(
+    graph: Graph, items: list[_Item], index: dict[str, int], start: int, period: int, length: int
+) -> list[int]:
+    """Any item of a loop could begin its passes. Best is what gives the most whole passes, then
+    a box rather than an activation, and few tensors to hand from each pass to the next."""
+    end = start + length
+    handed = [0] * (period + 1)  # by the first item: how many more than by the one before it
+    for i in range(start, start + 2 * period):
+        tensors: dict[tuple[str, int], int] = {}  # → the last item in the run that reads it
+        for n in items[i].nodes:
+            for e in graph.out_edges(n):
+                if i < (reader := index.get(e.target, -1)) < end:
+                    key = n, e.source_port
+                    tensors[key] = max(reader, tensors.get(key, 0))
+        for reader in tensors.values():  # handed on by passes that begin after i, up to there
+            a = max(i + 1 - start - period, 0)
+            b = min(reader + 1 - start - period, period)
+            if a < b:
+                handed[a] += 1
+                handed[b] -= 1
+    total, costs = 0, []
+    for first in range(period):
+        total += handed[first]
+        costs.append(total)
+    return sorted(
+        range(start, start + period),
+        key=lambda i: (
+            -((end - i) // period),
+            items[i + period].boxes == 0,  # in the first pass, the box before may take it in
+            costs[i - start],
+            i,
+        ),
+    )
+
+
+def _longest(
+    graph: Graph, passes: list[list[_Item]], chains: dict[str, str | None], best: _Loop | None
+) -> _Loop | None:
+    """The most passes in a row that one can stand for, if they are more than those of ``best``.
+    Passes that fit still fit without the last one."""
+    loop = _loop(graph, passes, chains)
+    if loop is not None:
+        return loop
+    first, most = 0, len(best.passes) if best else 1
+    while first + most < len(passes):
+        loop = _loop(graph, passes[first : first + most + 1], chains)
+        if loop is None:
+            first += 1
+        else:
+            best, most = loop, most + 1
+    return best
+
+
+# --------------------------------------------------------------------------- one for all
+
+
+def _loop(
+    graph: Graph, passes: Sequence[Sequence[_Item]], chains: dict[str, str | None]
+) -> _Loop | None:
+    """The loop these passes are; None if the drawing of one could not stand for all."""
+    nodes = [[n for item in items for n in item.nodes] for items in passes]
+    at = {n: (k, place) for k, ids in enumerate(nodes) for place, n in enumerate(ids)}
+    reads = [[_reads(graph, n, at) for n in ids] for ids in nodes]
+    if any(read is None for ids in reads for slots in ids for read in slots):
+        return None
+    results = _results(graph, at, len(passes), chains)
+    if results is None:
+        return None
+
+    # what each pass hands to the next → the inputs that read it, and what they read at first
+    slots: dict[Output, set[Slot]] = defaultdict(set)
+    begins: dict[Output, set[tuple | None]] = defaultdict(set)
+    always: set[tuple] = set()  # the tensors from outside that every pass reads
+    for place, twins in enumerate(zip(*reads, strict=True)):
+        first, second, *_ = twins
+        initial = _initial(first, second) if _alike(twins[1:]) else None
+        if initial is None:
+            return None
+        rest = [slot for slot in range(len(first)) if slot not in initial]
+        if len(first) < len(second):
+            rest = list(range(len(first)))
+        elif not _alike([[read[slot] for slot in rest] for read in twins]):
+            return None  # what the first pass takes from outside, it has to take in turn as well
+        always |= {first[slot][1:3] for slot in rest if first[slot][0] == "outside"}
+        for slot, begin in initial.items():
+            _, source, port, _, steps = second[slot]
+            slots[source, port].add((place, slot))
+            if begin is not None and begin[-1] == steps:  # what happens on the way is the same
+                begin = begin[:-1]
+            begins[source, port].add(begin)
+    if not slots:
+        joined = results.joined and results.alike
+        return _Loop(passes, RepeatKind.PARALLEL, joins=results.joins) if joined else None
+
+    # A frame shows what goes in at the start and comes out at the end. That says what goes from
+    # pass to pass as well, if each such tensor has a start of its own, which no other pass reads
+    # (as they do in ``h = f(h) + x``, where h starts from x), and comes out: else it needs an
+    # arrow.
+    starts = [begin for tensor in begins.values() for begin in tensor]
+    hidden = {
+        output
+        for output, tensor in begins.items()
+        if len(tensor) > 1
+        or None in tensor
+        or starts.count(begin := next(iter(tensor))) > 1
+        or begin[1:3] in always
+        or output not in results.outputs
+    }
+    if _same_weights(graph, nodes):
+        shown = slots if hidden or results.joined else ()
+        kind = RepeatKind.TIME
+    elif results.joined == "one":  # it would look as if only the last one went there
+        return None
+    else:
+        shown, kind = hidden, RepeatKind.LAYERS
+    states = frozenset(slot for output in shown for slot in slots[output])
+    return _Loop(passes, kind, states, results.joins)
+
+
+def _reads(graph: Graph, node_id: str, at: dict[str, tuple[int, int]]) -> list[tuple | None]:
+    """What a box reads, input by input: from its own pass, from the one before, or from outside
+    the loop. None: from any other pass, which no frame could show."""
+    mine, _ = at[node_id]
+    reads: list[tuple | None] = []
+    for e in graph.in_edges(node_id):
+        k, place = at.get(e.source, (None, -1))
+        if k is None:
+            reads.append(("outside", e.source, e.source_port, e.kind, e.through))
+        elif k in (mine, mine - 1):
+            where = "inside" if k == mine else "before"
+            reads.append((where, place, e.source_port, None, e.through))
+        else:
+            reads.append(None)
+    if number := _number(graph.node(node_id)):  # as if it took entry i of 0, 1, 2, …
+        reads.append(("outside", "", 0, None, (("getitem", *number),)))
+    return reads
+
+
+def _alike(twins: Sequence[list[tuple]]) -> bool:
+    """Does a box read the same in all these passes? From outside each may take a slice of its
+    own, one after another: the steps of a sequence, the weights of a gate."""
+    if len({len(reads) for reads in twins}) != 1:
+        return False
+    for slot in zip(*twins, strict=True):
+        if len(set(slot)) == 1:
+            continue
+        if len({(where, source, kind) for where, source, _, kind, _ in slot}) != 1:
+            return False
+        if slot[0][0] != "outside" or not _in_turn([(port, t) for _, _, port, _, t in slot]):
+            return False
+    return True
+
+
+def _in_turn(slices: list[tuple[int, tuple[ParamValue, ...]]]) -> bool:
+    """Parts of a tensor, one after another: 0:1, 1:2, 2:3, … Some may be left out: an expert
+    without tokens does not run."""
+    numbers: list[list[int]] = []
+
+    def pattern(value: ParamValue) -> Hashable:
+        if isinstance(value, tuple):
+            return tuple(pattern(v) for v in value)
+        if isinstance(value, int) and not isinstance(value, bool):
+            numbers[-1].append(value)
+            return "#"
+        if isinstance(value, str):
+            numbers[-1].extend(int(n) for n in re.findall(r"-?\d+", value))
+            return re.sub(r"-?\d+", "#", value)
+        return value
+
+    patterns = set()
+    for port, through in slices:
+        numbers.append([port])
+        patterns.add(tuple(pattern(s) if s[0] in SLICES else s for s in through))
+    return len(patterns) == 1 and all(
+        len({(b > a) - (b < a) for a, b in pairwise(column)}) <= 1  # up, down or the same
+        for column in zip(*numbers, strict=True)
+    )
+
+
+def _initial(first: list[tuple], second: list[tuple]) -> dict[int, tuple | None] | None:
+    """The inputs that read the pass before → what the first pass reads there, from outside the
+    loop. All None if it has fewer inputs: then some of them start from nothing (zero). No result
+    if the first pass reads anything else than the second."""
+    fed = [slot for slot, read in enumerate(second) if read[0] == "before"]
+
+    def fits(read: tuple, slot: int) -> bool:
+        return read[0] == "outside" if slot in fed else _alike([[read], [second[slot]]])
+
+    matched = {0}  # how many reads of the first pass may stand for the slots so far
+    for slot in range(len(second)):
+        there = {n + 1 for n in matched if n < len(first) and fits(first[n], slot)}
+        matched = there | matched if slot in fed else there
+    if len(first) not in matched:
+        return None
+    return {slot: first[slot] if len(first) == len(second) else None for slot in fed}
+
+
+@dataclass(frozen=True)
+class _Results:
+    """Where what the passes make goes to."""
+
+    outputs: frozenset[Output]  # all that is read outside the loop, from the last pass
+    joined: str  # "one": one box takes that of every pass; "each": each has an output of its own
+    alike: bool  # does the last pass feed only what the others do?
+    joins: Mapping[str, str]  # the boxes that take them one by one → the last of these
+
+
+def _results(
+    graph: Graph, at: dict[str, tuple[int, int]], n: int, chains: dict[str, str | None]
+) -> _Results | None:
+    """None if one pass feeds something that others do not. The last one may, but for a box that
+    takes something of all: it would look as if it took this of all, too."""
+    readers: dict[Output, list[set]] = defaultdict(lambda: [set() for _ in range(n)])
+    for node_id, (k, place) in at.items():
+        for e in graph.out_edges(node_id):
+            target = chains.get(e.target, e.target)
+            if e.target not in at and target is not None:
+                own = graph.node(e.target).is_output
+                readers[place, e.source_port][k].add(("" if own else target, e.through))
+    joined, joins = "", set()
+    of_all: set[str] = set()
+    of_last: set[str] = set()
+    for *earlier, last in readers.values():
+        if any(read != earlier[0] for read in earlier) or not earlier[0] <= last:
+            return None
+        of_all |= {box for box, _ in earlier[0]}
+        of_last |= {box for box, _ in last - earlier[0]}
+        for box, _ in earlier[0]:
+            if not box:
+                joined = joined or "each"
+                continue
+            by_one = box in chains or graph.node(box).params.get(COLLECTS)
+            op = graph.node(box).op.rstrip("_")
+            if op not in JOINS and not (op in WRITES and by_one):
+                return None
+            joined = "one"
+            if box in chains:
+                joins.add(box)
+    if of_all & of_last - {""}:
+        return None
+    one_for = _joins(graph, at, joins, chains)
+    return None if one_for is None else _Results(frozenset(readers), joined, not of_last, one_for)
+
+
+def _joins(
+    graph: Graph, at: Mapping[str, tuple], ends: Iterable[str], chains: Mapping[str, str | None]
+) -> dict[str, str] | None:
+    """Of these chains, the boxes from the first that takes a result of the loop to the last → the
+    last, which is drawn for them. What is added before or after has a box of its own, as in the
+    code: in ``cat(h, cat(x, sin(x), cos(x), …))``, a loop makes what the inner one takes."""
+    joins: dict[str, str] = {}
+    for end in ends:
+        # those outside the passes, from the last to the first
+        chain = [n for n, last in chains.items() if last == end and n not in at]
+        if graph.node(end).op.rstrip("_") not in WRITES:  # a tensor half filled means nothing
+            takes = [any(e.source in at for e in graph.in_edges(n)) for n in chain]
+            chain = chain[takes.index(True) : len(chain) - takes[::-1].index(True)]
+            # what is added more than once (x in x + f(x) + x + g(x)) would seem to be added once
+            terms = {(e.source, e.source_port) for n in chain for e in graph.in_edges(n)}
+            if len(terms) < sum(len(graph.in_edges(n)) for n in chain):
+                return None
+        joins |= dict.fromkeys(chain, chain[0])
+    return joins
+
+
+def _same_weights(graph: Graph, nodes: Sequence[Sequence[str]]) -> bool:
+    """Do all passes call the same modules and read the same weights?"""
+
+    def weights(node_id: str) -> tuple:
+        node = graph.node(node_id)
+        picked = [  # ``weight[i]``: the part it takes of one tensor with the weights of all
+            (e.source, e.source_port, e.through)
+            for e in graph.in_edges(node_id)
+            if any(WEIGHTS in step for step in e.through)
+        ]
+        return node.module, node.params.get("weights"), picked
+
+    return all(
+        weights(node_id) == weights(twins[0])
+        for twins in zip(*nodes, strict=True)
+        for node_id in twins[1:]
+    )
+
+
+# --------------------------------------------------------------------------- folding
+
+
+def _fold(graph: Graph, around: str, loop: _Loop) -> Graph:
+    """The first pass stands for all. What it takes from outside shows how the loop begins; what
+    leaves any pass leaves the frame; and ``loop.states`` go back from its end to its start."""
+    nodes = [[n for item in items for n in item.nodes] for items in loop.passes]
+    at = {n: (k, place) for k, ids in enumerate(nodes) for place, n in enumerate(ids)}
+
+    def now(node_id: str) -> str:
+        return nodes[0][at[node_id][1]] if node_id in at else loop.joins.get(node_id, node_id)
+
+    edges: list[Edge] = []
+    for n in graph.nodes:
+        k, place = at.get(n.id, (0, -1))
+        for slot, e in enumerate(graph.in_edges(n.id)):
+            source, target, kind = now(e.source), now(e.target), e.kind
+            if k > 0:  # shown by the first pass, but for what goes from pass to pass
+                before = at.get(e.source, (k, -1))[0] == 0
+                if k > 1 or not before or (place, slot) not in loop.states:
+                    continue
+                kind = EdgeKind.STATE
+            elif source == target and e.source != e.target:
+                continue  # inside a chain
+            edges.append(dataclasses.replace(e, source=source, target=target, kind=kind))
+
+    twins = {n: [graph.node(ids[place]) for ids in nodes[1:]] for place, n in enumerate(nodes[0])}
+    for n, end in loop.joins.items():
+        twins.setdefault(end, [])
+        if n != end:
+            twins[end].append(graph.node(n))
+    gone = {n.id for others in twins.values() for n in others}
+    frame, groups = _framed(graph, around, loop)
+    inside = {n for item in loop.passes[0] if not item.group for n in item.nodes}
+    # does each pass ask for numbers of its own? (some may be the same by chance)
+    asks = any(
+        len({_number(graph.node(n)) for n in boxes}) > 1 for boxes in zip(*nodes, strict=True)
+    )
+    kept = []
+    for n in graph.nodes:
+        if n.id in gone:
+            continue
+        if asks and n.id in at:
+            n = _without_number(n)
+        if n.op.rstrip("_") in WRITES and _from_nothing(graph, loop.joins, n.id):
+            n = dataclasses.replace(n, op="stack", category=OpCategory.MERGE)
+        shapes = n.output_shapes
+        n = for_all(n, twins.get(n.id, []))
+        if n.id in loop.joins:  # the last one has the result of all
+            mark = {COLLECTS: True} if n.op.rstrip("_") in WRITES else {}
+            n = dataclasses.replace(n, output_shapes=shapes, params={**n.params, **mark})
+        kept.append(dataclasses.replace(n, group=frame) if n.id in inside else n)
+    repeats = _repeats_left(graph, loop)
+    edges = shaped(edges, kept)
+    return rebuild(graph, nodes=kept, edges=edges, groups=groups, repeats=repeats)
+
+
+def _framed(graph: Graph, around: str, loop: _Loop) -> tuple[str, list[Group]]:
+    """The frame of a pass, and all groups as they are then."""
+
+    def modules(items: Sequence[_Item]) -> list[Group]:
+        tops = [graph.group(item.group) for item in items if item.group]
+        return [g for top in tops for g in (top, *graph.descendants(top.id))]
+
+    first, *others = (modules(items) for items in loop.passes)
+    twins = {g.id: list(copies) for g, *copies in zip(first, *others, strict=True)}
+    gone = {g.id for groups in others for g in groups}
+    tops = {item.group for item in loop.passes[0] if item.group}
+    alone = len(loop.passes[0]) == 1 and bool(first) and first[0].count == 1
+    folded = tuple(
+        (*(n for item in items for n in item.nodes), *(g.id for g in modules(items)))
+        for items in loop.passes
+    )
+    marks = {"count": len(loop.passes), "repeat": loop.kind, "folded": folded}
+    frame = first[0].id if alone else f"{LOOP}:{loop.passes[0][0].nodes[0]}"
+    while not alone and any(g.id == frame for g in graph.groups):  # a loop just around another
+        frame += "+"
+    groups: list[Group] = []
+    for g in graph.groups:
+        if g.id in gone:
+            continue
+        if g.id in twins:
+            g = name_for_all(g, twins[g.id])
+        if g.id in tops:
+            g = dataclasses.replace(g, **marks if alone else {"parent": frame})
+        groups.append(g)
+        if g.id == around and not alone:
+            groups.append(Group(frame, LOOP, around, **marks))
+    return frame, groups
+
+
+def _from_nothing(graph: Graph, chains: Mapping[str, str], end: str) -> bool:
+    """Do writes ``out[0] = …``, ``out[1] = …`` fill an empty tensor?"""
+    return any(len(graph.in_edges(n)) == 1 for n, last in chains.items() if last == end)
+
+
+def _repeats_left(graph: Graph, loop: _Loop) -> list:
+    """The repeats of the graph, as far as their copies still stand side by side: not those of
+    passes that are gone, nor those outside the frame if it holds some."""
+    first = {item.group for item in loop.passes[0] if item.group}
+    later = {item.group for items in loop.passes[1:] for item in items if item.group}
+    left = []
+    for r in graph.repeats:
+        copies = [g for g in r.groups if g not in later]
+        if not first.isdisjoint(copies):
+            copies = [g for g in copies if g in first]
+        if len(copies) > 1:
+            left.append(dataclasses.replace(r, groups=tuple(copies)))
+    return left

@@ -105,7 +105,7 @@
       <circle cx="348.5" cy="494" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="213.33,919 213.33,952.5 365.33,952.5 365.33,960.6" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="213.33,919 213.33,956 365.33,956 365.33,960.6" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="365.33,966 363.08,960 367.58,960" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="213.33" cy="919" r="2.2" fill="#6a707a"/>
     </g>

@@ -1,33 +1,55 @@
 """The test networks (``models/zoo.py``): kinds of network Tensorgami was not tuned for. Every
-one is drawn, folds only what repeats, and keeps the invariants of the layout."""
+one is drawn, folds only what repeats, keeps the invariants of the layout and fits the page."""
 
 from __future__ import annotations
 
 import dataclasses
+import warnings
 
 import pytest
 
 torch = pytest.importorskip("torch")
 
-from layout_checks import check_scene  # noqa: E402
+from fold_checks import check_loops  # noqa: E402
+from layout_checks import check_patches, check_scene  # noqa: E402
 from models.zoo import ZOO  # noqa: E402
 
 import tensorgami as tg  # noqa: E402
-from tensorgami.ir import VOLUME  # noqa: E402
-from tensorgami.layout import LayoutOptions, layout  # noqa: E402
+from tensorgami.importers.torch import trace  # noqa: E402
+from tensorgami.ir import LOOP, VOLUME  # noqa: E402
+from tensorgami.layout import Direction, LayoutOptions, layout  # noqa: E402
 from tensorgami.style import load_theme  # noqa: E402
 
+pytestmark = pytest.mark.filterwarnings("ignore::tensorgami.importers.UnclassifiedOpWarning")
 
-@pytest.mark.filterwarnings("ignore::tensorgami.importers.UnclassifiedOpWarning")
+#: px, along the flow: what no figure at its natural size may exceed
+LONGEST = 2000
+
+
+NETWORKS = [name for name in ZOO if not name.endswith("-stages")]
+
+
+def network(name: str) -> tuple[torch.nn.Module, object]:
+    """One of the test networks, and an input for it."""
+    if ZOO[name].library:
+        pytest.importorskip(ZOO[name].library)
+    torch.manual_seed(0)
+    return ZOO[name].make(), ZOO[name].example()
+
+
+def drawn(name: str, **options) -> tg.Figure:
+    return tg.draw(*network(name), **{**ZOO[name].options, **options})
+
+
 @pytest.mark.parametrize("name", ZOO)
 def test_every_network_is_drawn_and_only_true_copies_fold(name):
-    network = ZOO[name]
-    if network.library:
-        pytest.importorskip(network.library)
-    torch.manual_seed(0)
-    fig = tg.draw(network.make(), network.example(), **network.options)
-    assert {g.id: g.count for g in fig.graph.groups if g.count > 1} == network.stacks
+    fig = drawn(name)
+    once = [g for g in fig.graph.groups if g.count > 1]
+    assert {g.id: g.count for g in once if g.type_name != LOOP} == ZOO[name].stacks
+    assert tuple(f"{g.count} {g.repeat}" for g in once if g.type_name == LOOP) == ZOO[name].loops
     check_scene(fig.scene, fig.graph, fig.style)
+    check_patches(fig.scene, fig.style)
+    assert fig.scene.width <= LONGEST
     if any(VOLUME in n.params for n in fig.graph.nodes):
         return  # the volume view: always left → right, without shapes on the wires
     vertical = dataclasses.replace(LayoutOptions.for_style(fig.style), direction="TB")
@@ -35,4 +57,25 @@ def test_every_network_is_drawn_and_only_true_copies_fold(name):
     for style in map(load_theme, ("origami", "origami-extended")):
         others.append((style, LayoutOptions.for_style(style)))
     for style, options in others:
-        check_scene(layout(fig.graph, style, options), fig.graph, style)
+        scene = layout(fig.graph, style, options)
+        check_scene(scene, fig.graph, style)
+        if style is fig.style:
+            check_patches(scene, style)
+        left_right = options.direction is Direction.LEFT_RIGHT
+        assert (scene.width if left_right else scene.height) <= LONGEST
+
+
+@pytest.mark.parametrize("name", NETWORKS)
+def test_loops_are_folded_true_to_the_network(name):
+    check_loops(trace(*network(name)))
+
+
+@pytest.mark.parametrize("name", NETWORKS)
+def test_every_network_fits_the_width_of_a_page(name):
+    """With box names of at least 7 pt, the smallest that are easy to read in print."""
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", "at 7 in wide")
+        fig = drawn(name, width="7in", level="auto")
+    check_scene(fig.scene, fig.graph, fig.style)
+    check_patches(fig.scene, fig.style)
+    assert fig.inches[0] == 7.0 and fig.inches[1] <= 9.0
