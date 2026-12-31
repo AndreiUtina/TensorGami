@@ -8,6 +8,9 @@ from __future__ import annotations
 
 from enum import StrEnum
 
+#: Modules that do nothing but hold others. Their place in the model is all the name they have.
+CONTAINERS = frozenset({"Sequential", "ModuleList", "ModuleDict"})
+
 
 class OpCategory(StrEnum):
     """Category of a diagram node; one fill colour per category (survey R3)."""

@@ -107,6 +107,23 @@ def test_a_text_keeps_off_the_border_of_a_frame():
     assert place(LEVEL, tight, width=80.0)[0] == Point(150, 91)
 
 
+def test_a_text_stands_off_the_cards_behind_a_frame():
+    """A wire comes out of a frame, crosses the card behind it and ends 16 px further on."""
+    frame, card = Box(50, 40, 200, 80), Box(55, 120, 195, 5)
+    around = page(card, patch=2.0)
+    around.add_frame(frame)
+    around.add_cards(frame, 5.0)
+    box = place((Point(100, 110), Point(100, 141)), around, DOWN)[1]
+    assert card.bottom + 2 <= box.y and box.bottom + 2 <= 141  # nor does its patch hide it
+
+
+def test_a_wire_hardly_longer_than_the_text_has_two_sides_as_well():
+    around = page(Box(90, 60, 120, 35))  # above the wire
+    assert place(LEVEL, around, width=98.0)[0] == Point(150, 109)
+    longer = Label("3×32", LEVEL, 102.0, "t")
+    assert place_labels([longer], ACROSS, around) == [None]
+
+
 def test_a_text_that_would_cover_something_everywhere_is_left_out():
     around = page(Box(90, 60, 120, 35), Box(90, 105, 120, 35))
     assert place_labels([Label("3×32", LEVEL, 30, "t")], ACROSS, around) == [None]

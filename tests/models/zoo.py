@@ -459,37 +459,47 @@ THIN = {
 
 @dataclass(frozen=True)
 class Drawing:
-    """A test network and its figure: an example input, the ``tg.draw`` options, and which
-    blocks it draws once for several (``stacks``: the first copy → ×N)."""
+    """A test network and its figure: an example input, the ``tg.draw`` options, and what it
+    draws once for several: modules (``stacks``: the first copy → ×N) and the passes of
+    ``loops`` that no module encloses (how many, and how they work together)."""
 
     make: Callable[[], nn.Module]
     example: Callable[[], Any]
     options: Mapping[str, Any] = field(default_factory=dict)
     stacks: Mapping[str, int] = field(default_factory=dict)
+    loops: tuple[str, ...] = ()
     library: str = ""  # the package the network comes from ("": written above)
 
 
-def _vision(name: str, stacks: Mapping[str, int] | None = None, **options: Any) -> Drawing:
-    return Drawing(
-        _torchvision(name, **options), _photo, stacks=stacks or {}, library="torchvision"
-    )
+def _vision(
+    name: str,
+    stacks: Mapping[str, int] | None = None,
+    loops: tuple[str, ...] = (),
+    **options: Any,
+) -> Drawing:
+    make = _torchvision(name, **options)
+    return Drawing(make, _photo, stacks=stacks or {}, loops=loops, library="torchvision")
 
 
 ZOO: dict[str, Drawing] = {
     "gcn": Drawing(GraphNetwork, lambda: (torch.randn(10, 16), torch.randint(0, 10, (2, 30)))),
     "siamese": Drawing(Siamese, lambda: (torch.randn(1, 1, 28, 28), torch.randn(1, 1, 28, 28))),
-    "moe": Drawing(MixtureOfExperts, lambda: torch.randn(1, 32)),
-    "fno": Drawing(FourierOperator, lambda: torch.randn(1, 3, 32, 32)),
+    "moe": Drawing(MixtureOfExperts, lambda: torch.randn(1, 32), stacks={"experts.0": 8}),
+    "fno": Drawing(FourierOperator, lambda: torch.randn(1, 3, 32, 32), loops=("4 layers",)),
     "deeponet": Drawing(DeepONet, lambda: (torch.randn(1, 100), torch.randn(1, 2))),
-    "neural_ode": Drawing(NeuralODE, lambda: torch.randn(1, 2)),
-    "realnvp": Drawing(NormalizingFlow, lambda: torch.randn(1, 4)),
-    "nerf": Drawing(RadianceField, lambda: (torch.randn(1, 3), torch.randn(1, 3))),
+    "neural_ode": Drawing(NeuralODE, lambda: torch.randn(1, 2), loops=("4 time",)),
+    "realnvp": Drawing(NormalizingFlow, lambda: torch.randn(1, 4), loops=("2 layers",)),
+    "nerf": Drawing(
+        RadianceField,
+        lambda: (torch.randn(1, 3), torch.randn(1, 3)),
+        loops=("4 parallel", "10 parallel"),
+    ),
     "kan": Drawing(
         lambda: nn.Sequential(SplineLayer(2, 5), SplineLayer(5, 5), SplineLayer(5, 1)),
         lambda: torch.randn(1, 2),
     ),
     "hypernetwork": Drawing(HyperNetwork, lambda: (torch.randn(1, 16), torch.tensor([2]))),
-    "spiking": Drawing(SpikingNetwork, lambda: torch.randn(1, 6, 20)),
+    "spiking": Drawing(SpikingNetwork, lambda: torch.randn(1, 6, 20), loops=("6 time",)),
     "pointnet": Drawing(PointNet, lambda: torch.randn(1, 3, 128)),
     "multimodal": Drawing(
         Multimodal,
@@ -517,7 +527,7 @@ ZOO: dict[str, Drawing] = {
         "convnext_tiny",
         {"features.1.0": 3, "features.3.0": 3, "features.5.0": 9, "features.7.0": 3},
     ),
-    "swin_t": _vision("swin_t", {"features.7.0": 2}),
+    "swin_t": _vision("swin_t", {"features.7.0": 2}, ("3 layers",)),  # pairs of blocks
     "swin_t-stages": Drawing(
         _torchvision("swin_t"), _photo, {"level": "stages"}, library="torchvision"
     ),
@@ -546,7 +556,7 @@ ZOO: dict[str, Drawing] = {
         stacks={"model.layers.0": 4},
         library="transformers",
     ),
-    "mixtral": Drawing(  # its experts receive different numbers of tokens: no two layers alike
+    "mixtral": Drawing(  # its experts receive different numbers of tokens
         _transformers(
             "MixtralForCausalLM",
             "MixtralConfig",
@@ -555,6 +565,8 @@ ZOO: dict[str, Drawing] = {
             num_local_experts=4,
         ),
         _text,
+        stacks={"model.layers.0": 4},
+        loops=("4 parallel",),
         library="transformers",
     ),
     "mamba": Drawing(
@@ -568,6 +580,7 @@ ZOO: dict[str, Drawing] = {
         ),
         _text,
         stacks={"backbone.layers.0": 3},
+        loops=("8 time",),
         library="transformers",
     ),
     "t5": Drawing(  # the first block of each side also computes the relative positions

@@ -9,6 +9,7 @@ from enum import StrEnum
 from types import MappingProxyType
 
 from tensorgami.render.canvas import Canvas, Paint
+from tensorgami.render.cards import paint_pile, paint_pile_badge
 from tensorgami.render.edges import EdgePainter, EdgeRouter
 from tensorgami.render.groups import GroupPainter
 from tensorgami.render.painters import PainterRegistry, default_painters
@@ -214,9 +215,12 @@ class SceneRenderer:
             if look is Emphasis.ACTIVE:
                 self._halo(canvas, node)
             styled = self._dim() if look is Emphasis.PENDING else self._theme
+            paint_pile(canvas, node, styled)
             self._painters.for_node(node, styled).paint(canvas, node, styled)
             if look is Emphasis.ACTIVE:
                 self._ring(canvas, node)
+            if node.copies > 1:
+                paint_pile_badge(canvas, node, styled, self._measurer)
 
         return Item(f"tg-node tg-{node.category}", node.id, look, paint)
 

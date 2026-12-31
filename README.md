@@ -83,7 +83,8 @@ tg.draw({"generator": G, "discriminator": D}, {"generator": (z, y), "discriminat
 ```
 
 - **Levels of detail**: the whole system, stages, layers or single operators. Repeated blocks
-  fold into one frame marked ×N, activations fold into the layer before them, and shapes
+  fold into one frame marked ×N, and so do loops in your code: parallel experts become a pile of
+  cards, the steps of a solver "×4 steps". Activations fold into the layer before them, and shapes
   appear on the wires where they change. With `level="auto"` a large network closes its modules,
   innermost first, until the text is easy to read on the page, the slide or the screen.
 - **Views**: block diagrams (`view="block"`), recurrent networks unrolled over time

@@ -83,8 +83,8 @@ def draw(
         view: ``"block"`` (boxes and wires), ``"unrolled"`` (recurrence as a time × layer
             grid, with per-step inputs x_t), ``"volume"`` (CNN layers as tensor volumes),
             ``"cell"`` (the recurrent cells drawn as their gates), or ``"auto"`` (default:
-            unrolled when a module is called step after step with state passed along, block
-            otherwise).
+            unrolled when modules are called step after step with state passed along, block
+            otherwise, also if a step does more than call them).
         style: a built-in style (``"default"``, ``"origami"``, ``"origami-extended"``), the
             path of a ``.toml`` style, or a loaded :class:`~tensorgami.style.Theme`.
         variant: the style recoloured for where the figure goes: ``"dark"`` (a dark

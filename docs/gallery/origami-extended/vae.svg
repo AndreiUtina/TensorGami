@@ -23,7 +23,7 @@
       <circle cx="100" cy="91" r="2.2" fill="#6a707a"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="100,91 100,104.5 288,104.5 288,112.6" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
+      <polyline points="100,91 100,108 288,108 288,112.6" fill="none" stroke="#6a707a" stroke-width="0.9" stroke-linejoin="round"/>
       <polygon points="288,118 285.75,112 290.25,112" fill="#6a707a" stroke="#6a707a" stroke-width="0.5" stroke-linejoin="round"/>
       <circle cx="100" cy="91" r="2.2" fill="#6a707a"/>
     </g>

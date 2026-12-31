@@ -5,15 +5,34 @@ from __future__ import annotations
 import json
 
 import pytest
-from ir_fixtures import ALL, residual_cnn
+from ir_fixtures import ALL, convlstm, residual_cnn, transformer
+from random_networks import looping_network
 
 from tensorgami.ir import SCHEMA_VERSION, GraphError, from_dict, from_json, to_dict, to_json
+from tensorgami.transforms import simplify
 
 
 @pytest.mark.parametrize("make", ALL.values(), ids=ALL.keys())
 def test_round_trip_is_lossless(make):
     graph = make()
     assert from_json(to_json(graph)) == graph
+
+
+@pytest.mark.parametrize(
+    "graph", [convlstm(), transformer(), *(looping_network(seed)[0] for seed in range(12))]
+)
+def test_a_folded_graph_survives_the_round_trip(graph):
+    """How many a block stands for, how they work together, what each held, and what the wires
+    pass on their way. The kind of a loop is only written where there is one."""
+    folded = simplify(graph)
+    back = from_json(to_json(folded))
+    assert back == folded
+    assert [(g.count, g.repeat, g.folded) for g in back.groups] == [
+        (g.count, g.repeat, g.folded) for g in folded.groups
+    ]
+    assert [e.through for e in back.edges] == [e.through for e in folded.edges]
+    for group in to_dict(folded)["groups"]:
+        assert ("repeat" in group) == ("folded" in group) == (group["count"] > 1)
 
 
 def test_output_is_deterministic_and_versioned():

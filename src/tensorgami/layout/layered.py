@@ -34,7 +34,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from itertools import pairwise, takewhile
 
-from tensorgami.ir import MODELS, ROOT, VOLUME, Graph, Group
+from tensorgami.ir import LOOP, MODELS, ROOT, VOLUME, Graph, Group, RepeatKind
 from tensorgami.ir import Node as GraphNode
 from tensorgami.layout.base import Direction, LayoutOptions
 from tensorgami.layout.label_places import (
@@ -44,7 +44,7 @@ from tensorgami.layout.label_places import (
     place_labels,
     stretches,
 )
-from tensorgami.layout.labels import GENERIC_CONTAINERS, Labeler, NodeText
+from tensorgami.layout.labels import Labeler, NodeText
 from tensorgami.layout.tracks import (
     ABOVE,
     BACK,
@@ -61,13 +61,14 @@ from tensorgami.layout.tracks import (
 )
 from tensorgami.layout.training import LANE, training_arrows
 from tensorgami.layout.volume import volume_geometry, volume_label
+from tensorgami.render.cards import badge_box, beside_card, off_cards, pile_badge, reach
 from tensorgami.render.groups import caption_boxes
 from tensorgami.render.legend import add_legend, build_legend
 from tensorgami.render.text import HeuristicTextMeasurer, TextMeasurer
 from tensorgami.scene import Box, Edge, Node, Note, Point, Scene, Side, TextAnchor, shifted
 from tensorgami.scene import Group as SceneGroup
 from tensorgami.style import Shape, TextLayout, TextRole, Theme
-from tensorgami.vocabulary import EdgeKind, OpCategory
+from tensorgami.vocabulary import CONTAINERS, EdgeKind, OpCategory
 
 GRID = 8.0
 DUMMY_CROSS = 6.0
@@ -228,6 +229,8 @@ class _Run:
         self.chain = {
             n.id: [n.group, *(a.id for a in graph.ancestors(n.group))] for n in graph.nodes
         }
+        #: a box that stands for copies side by side → how many
+        self.piles = {graph.members(g.id)[0].id: g.count for g in graph.groups if self.piled(g)}
         self.side_inputs = self._side_inputs()
         for index in self.side_inputs:  # its wire runs between two frames: no room for a label
             self.labels.pop(index, None)
@@ -480,35 +483,75 @@ class _Run:
         nodes = self.g.members(group.id)
         children = self.g.children(group.id)
         if group.count > 1:
-            return True
+            return not self.piled(group)
         if not children and len(nodes) <= 1:
             return False
-        return not (not nodes and len(children) == 1)
+        return nodes != () or len(children) > 1 or children[0].type_name == LOOP
+
+    def piled(self, group: Group) -> bool:
+        """Copies side by side of a single box are drawn as a pile of that box, without a frame
+        around it (where its shape is that of a card)."""
+        nodes = self.g.members(group.id)
+        return (
+            group.count > 1
+            and group.repeat is RepeatKind.PARALLEL
+            and len(nodes) == 1
+            and not self.g.children(group.id)
+            and self._shape(nodes[0].id) in (Shape.RECT, Shape.FOLDED)
+            and VOLUME not in nodes[0].params
+        )
 
     def title(self, group: Group) -> str:
+        """The name on a frame; none where it would say nothing new: around a single box, which
+        carries the name itself, or the same as the frame around it."""
         if len(self.g.members(group.id)) <= 1 and not self.g.children(group.id):
-            return ""  # a single collapsed node already carries the name
-        if group.label:
+            return ""
+        name = self._name(group)
+        above = next((g for g in self.g.ancestors(group.id) if self.framed(g)), None)
+        return "" if above is not None and name == self._name(above) else name
+
+    @staticmethod
+    def _name(group: Group) -> str:
+        if group.label or group.type_name == LOOP:
             return group.label
-        if group.type_name in GENERIC_CONTAINERS and group.module:
+        if group.type_name in CONTAINERS and group.module:
             return group.module.rsplit(".", 1)[-1]
         return group.type_name
 
     @staticmethod
     def badge(group: Group) -> str:
-        return f"×{group.count}" if group.count > 1 else ""
+        """``×6``: so many layers, or so many side by side; ``×6 steps``: the same one again."""
+        if group.count == 1:
+            return ""
+        return f"×{group.count}" + (" steps" if group.repeat is RepeatKind.TIME else "")
 
-    def _frame_pads(self, group: Group) -> tuple[float, float, float, float, float]:
-        """(flow before, flow after, cross before, cross after, minimum width) of a frame."""
-        pad = self.opts.group_padding
-        title, badge = self.title(group), self.badge(group)
-        top = pad + (self.opts.title_height if title else 0) + (6 if badge and not title else 0)
-        title_w = self.measurer.width(title, self.theme.font(TextRole.GROUP_TITLE))
-        badge_w = self.measurer.width(badge, self.theme.font(TextRole.BADGE)) + 14 if badge else 0
-        min_w = title_w + badge_w + 2 * pad + 24
+    @staticmethod
+    def copies(group: Group) -> int:
+        """How many work side by side."""
+        return group.count if group.repeat is RepeatKind.PARALLEL else 1
+
+    def _pads(self, group: Group) -> tuple[float, float, float, float, float]:
+        """The room for a group's frame, or for the cards behind a pile: (flow before, flow
+        after, cross before, cross after), and the least width of all."""
+        behind, badge = reach(self.copies(group)), self.badge(group)
+        if self.piled(group):
+            pill = badge_box(badge, Point(0.0, 0.0), self.theme, self.measurer)
+            top, bottom, left = pill.h / 2, behind, 0.0
+            right, min_w = max(behind, pill.w / 2), 0.0
+        elif self.framed(group):
+            title, pad = self.title(group), self.opts.group_padding
+            top = pad + (self.opts.title_height if title else 0)
+            if badge and not title:  # more if the frame just inside has a badge as well
+                top += 10 if any(self.badge(g) for g in self.g.children(group.id)) else 6
+            left, right, bottom = pad, pad + behind, pad + behind
+            title_w = self.measurer.width(title, self.theme.font(TextRole.GROUP_TITLE))
+            badge_w = badge_box(badge, Point(0.0, 0.0), self.theme, self.measurer).w if badge else 0
+            min_w = title_w + badge_w + 2 * pad + 24 + behind
+        else:
+            return 0.0, 0.0, 0.0, 0.0, 0.0
         if self.lr:
-            return pad, pad, top, pad, min_w
-        return top, pad, pad, pad, min_w
+            return left, right, top, bottom, min_w
+        return top, bottom, left, right, min_w
 
     # ------------------------------------------------------------------ recursion
 
@@ -531,19 +574,45 @@ class _Run:
 
     def child(self, group: Group, room: Room) -> _Item:
         """A group inside another: laid out on its own in the room it has there, with its frame."""
-        if self.framed(group):
-            fb, fa, cb, ca, min_w = self._frame_pads(group)
-        else:
-            fb = fa = cb = ca = min_w = 0.0
+        fb, fa, cb, ca, min_w = self._pads(group)
         self.rooms[group.id] = room.less(fb + fa)
         block = self.layout_group(group.id)
+        lower = self._into_title(group, block, fb, cb)
+        fb, cb = (fb, cb + lower) if self.lr else (fb + lower, cb)
         flow_size, cross_size = fb + block.flow + fa, cb + block.cross + ca
+        spare = max(min_w - (flow_size if self.lr else cross_size), 0.0)
+        ahead = 0.0 if self.title(group) else spare / 2  # below a title: in line with it
         if self.lr:
-            flow_size = max(flow_size, min_w)
+            flow_size, fb = flow_size + spare, fb + ahead
         else:
-            cross_size = max(cross_size, min_w)
+            cross_size, cb = cross_size + spare, cb + ahead
         key, order = f"g:{group.id}", self.first(group)
         return _Item(key, order, flow_size, cross_size, block=block, inner=(fb, cb))
+
+    def _into_title(self, group: Group, block: _Block, fb: float, cb: float) -> float:
+        """How far the badges of frames inside a frame reach into its title."""
+        if not self.framed(group):
+            return 0.0
+        named = SceneGroup(group.id, Box(0.0, 0.0, 0.0, 0.0), self.title(group))
+        frames = [
+            self.frame(g, (fb + f, cb + c, fs, cs)) for g, (f, c, fs, cs) in block.frames.items()
+        ]
+        into = 0.0
+        for title in caption_boxes(named, self.theme, self.measurer):
+            for frame in frames:
+                if frame.badge:
+                    pill = caption_boxes(frame, self.theme, self.measurer)[-1]
+                    if pill.x < title.right + 4 and title.x < pill.right + 4:
+                        into = max(into, title.bottom + 1 - pill.y)
+        return into
+
+    def frame(self, group_id: str, place: tuple[float, float, float, float]) -> SceneGroup:
+        """A frame at its place (flow, cross and their sizes), its cards included."""
+        group = self.g.group(group_id)
+        (x, y), (w, h) = self.xy(*place[:2]), self.xy(*place[2:])
+        copies = self.copies(group)
+        box = Box(x, y, w - reach(copies), h - reach(copies))
+        return SceneGroup(group_id, box, self.title(group), self.badge(group), copies)
 
     def gap_beside(self, labels: list[str]) -> float:
         """The gap that wires with these shapes need at least, tracks aside."""
@@ -587,25 +656,26 @@ class _Run:
             boxes[node.id] = box
             scene_nodes.append(
                 Node(
-                    node.id, box, node.category, text.label, text.detail, text=self.text_of(node.id)
+                    node.id,
+                    box,
+                    node.category,
+                    text.label,
+                    text.detail,
+                    text=self.text_of(node.id),
+                    copies=self.piles.get(node.id, 1),
                 )
             )
 
         frames = []
-        outer_first = sorted(block.frames.items(), key=lambda kv: self.g.depth(kv[0]))
+        outer_first = sorted(block.frames.items(), key=lambda kv: len(self.g.ancestors(kv[0])))
         for gid, (f, c, fs, cs) in outer_first:  # painted in order: inner frames on top
-            x, y = self.xy(f, c)
-            w, h = self.xy(fs, cs)
-            group = self.g.group(gid)
-            frames.append(
-                SceneGroup(gid, Box(m + x, m + y, w, h), self.title(group), self.badge(group))
-            )
+            frames.append(self.frame(gid, (m + f, m + c, fs, cs)))
 
         edges = [self._route_edge(r, boxes, m) for r in block.routes]
         loops = [
             edge
             for n, indices in self.loops.items()
-            for edge in self._loop_edges(indices, boxes[n])
+            for edge in self._loop_edges(indices, boxes[n], reach(self.piles.get(n, 1)))
         ]
         scene_nodes = self._place_notes(scene_nodes, edges)
 
@@ -622,7 +692,7 @@ class _Run:
         before = max(BORDER - min(beside, default=BORDER), 0.0)
         width = before + max(width + 2 * m, max(beside, default=0.0) + BORDER)
         page = Box(-before, 0.0, width, height + 2 * m)
-        around = self._surroundings(page, boxes, frames, notes)
+        around = self._surroundings(page, scene_nodes, frames, notes)
         carried = [self.tensor(r.edge) for r in block.routes]
         for edge, tensor in zip(edges, carried, strict=True):
             around.add_wire(self._path(edge, boxes), tensor)
@@ -710,7 +780,7 @@ class _Run:
         return self.lr and self.text is TextLayout.ROTATED
 
     def _surroundings(
-        self, page: Box, boxes: dict[str, Box], frames: list[SceneGroup], notes: list[Note]
+        self, page: Box, nodes: list[Node], frames: list[SceneGroup], notes: list[Note]
     ) -> Surroundings:
         """All that a text beside a wire must not cover."""
         around = Surroundings(page, self.theme.metrics.label_halo)
@@ -718,10 +788,15 @@ class _Run:
         for frame in frames:
             around.add(*caption_boxes(frame, self.theme, self.measurer))
             around.add_frame(frame.box)
-        for node_id, box in boxes.items():
-            around.add(box)
-            if VOLUME in self.g.node(node_id).params:
-                around.add(*self._beside_face(node_id, box))
+            if frame.copies > 1:
+                around.add(*beside_card(frame.box, frame.copies))
+                around.add_cards(frame.box, reach(frame.copies))
+        for node in nodes:
+            around.add(node.box, *beside_card(node.box, node.copies))
+            if node.copies > 1:
+                around.add(pile_badge(node, self.theme, self.measurer))
+            if VOLUME in self.g.node(node.id).params:
+                around.add(*self._beside_face(node.id, node.box))
         return around
 
     @staticmethod
@@ -743,9 +818,10 @@ class _Run:
         """The corners of a routed edge, from box to box."""
         start, end = edge.source, edge.target
         if isinstance(start, str):
-            start = boxes[start].anchor(edge.exit, edge.exit_at)
+            at = boxes[start].anchor(edge.exit, edge.exit_at)
+            start = off_cards(at, edge.exit, self.piles.get(start, 1))
         if isinstance(end, str):
-            end = boxes[end].anchor(edge.entry)
+            end = off_cards(boxes[end].anchor(edge.entry), edge.entry, self.piles.get(end, 1))
         return [start, *edge.via, end]
 
     def _beside_face(self, node_id: str, face: Box) -> tuple[Box, Box]:
@@ -763,8 +839,9 @@ class _Run:
             Box(face.cx - width / 2, face.bottom + 6, width, below - 6),
         )
 
-    def _loop_edges(self, indices: list[int], box: Box) -> list[Edge]:
-        edges = []
+    def _loop_edges(self, indices: list[int], box: Box, behind: float) -> list[Edge]:
+        """The state loops of a node, off the cards ``behind`` it."""
+        edges, right = [], box.right + behind
         for k, index in enumerate(indices):
             lift = self.opts.loop_clearance + 10 * k
             span = 10 + 7 * k
@@ -772,8 +849,8 @@ class _Run:
                 start, end = Point(box.cx + span, box.y), Point(box.cx - span, box.y)
                 via = (Point(start.x, box.y - lift), Point(end.x, box.y - lift))
             else:
-                start, end = Point(box.right, box.cy - span), Point(box.right, box.cy + span)
-                via = (Point(box.right + lift, start.y), Point(box.right + lift, end.y))
+                start, end = Point(right, box.cy - span), Point(right, box.cy + span)
+                via = (Point(right + lift, start.y), Point(right + lift, end.y))
             kind = EdgeKind(self.g.edges[index].kind)
             edges.append(Edge(start, end, kind, via=via, delay=kind is EdgeKind.STATE))
         return edges
@@ -1549,8 +1626,9 @@ class _Level:
     def _gap(self, r: int) -> float:
         """The gap after rank ``r``: room for the shapes written there and for its tracks."""
         run, tracks = self.run, self.courses.tracks("gap", r)
-        arrow = run.theme.metrics.arrow_length + 4
-        self.lead[r] = arrow
+        lead = arrow = run.theme.metrics.arrow_length + 4
+        crowded = tracks.count > 1
+        self.lead[r] = lead if crowded else 0.0
         for keys in (self.ranks.get(r), self.ranks.get(r + 1)):
             if keys and all(self.items[k].port for k in keys):
                 return PORT_GAP + tracks.width
@@ -1572,12 +1650,15 @@ class _Level:
                 need = size + 8
                 gap = max(gap, size + 18)
                 beside = (start, start + run.label_width(label) + 6)
+            crossed = straight and tracks.crossed(*beside)
+            crowded = crowded or crossed
             if not straight:  # on the way to its track, or before all that cross it
                 need -= TRACK * tracks.of.get(self.run.tensor(index), 0)
-            if not straight or tracks.crossed(*beside):
-                self.lead[r] = max(self.lead[r], need)
-        if tracks.count > 1:
-            gap = max(gap, self.lead[r] + tracks.width + arrow)
+            if not straight or crossed:
+                lead = max(lead, need)
+        if crowded:
+            self.lead[r] = lead
+            gap = max(gap, lead + tracks.width + arrow)
         return gap
 
     def _place_flow(self) -> None:
@@ -1607,9 +1688,7 @@ class _Level:
                 self.rank_span[r] = (start + shift, stop + shift)
                 for k in self.ranks[r]:
                     self.items[k].flow = start + shift + self._indent(k)
-                lead = (gaps[r] - tracks("gap", r).width) / 2
-                if tracks("gap", r).count > 1:
-                    lead = max(lead, self.lead[r])
+                lead = max((gaps[r] - tracks("gap", r).width) / 2, self.lead[r])
                 first["gap", r] = stop + shift + (TURN if r == row[-1] else lead)
             first["start", n] = self.rank_span[row[0]][0] - TURN - starts[n].width
         innermost = min(first["start", n] for n in range(len(self.rows)))

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 
-from tensorgami.ir import Graph, RepeatKind
+from tensorgami.ir import LOOP, Graph, RepeatKind
 from tensorgami.layout import Direction, LayoutOptions, layout
 from tensorgami.scene import Scene
 from tensorgami.style import Theme
@@ -123,18 +123,23 @@ class CellView:
 class AutoView:
     """Picks the view that suits the captured graph, then draws with it (ADR-0007): the
     unrolled view when a module was called step after step with state passed between the
-    calls (a recurrent loop), the block view otherwise."""
+    calls (a recurrent loop), the block view otherwise. A loop that does more in each step
+    than call such modules has no place in a time × layer grid: the block view folds it."""
 
     name = "auto"
 
     def __init__(self, block: View, unrolled: View) -> None:
         self._block, self._unrolled = block, unrolled
 
-    def choose(self, graph: Graph) -> View:
-        loops = DetectRecurrence().apply(graph).repeats
-        return self._unrolled if any(r.kind is RepeatKind.TIME for r in loops) else self._block
+    def choose(self, graph: Graph, level: Level | Depth = Level.LAYERS) -> View:
+        repeats = DetectRecurrence().apply(graph).repeats
+        if not any(r.kind is RepeatKind.TIME for r in repeats):
+            return self._block
+        frames = [g.repeat for g in simplify(graph, level).groups if g.type_name == LOOP]
+        return self._block if RepeatKind.TIME in frames else self._unrolled
 
     def draw(
         self, graph: Graph, theme: Theme, *, level: Level | Depth, options: LayoutOptions
     ) -> tuple[Graph, Scene]:
-        return self.choose(graph).draw(graph, theme, level=level, options=options)
+        view = self.choose(graph, level)
+        return view.draw(graph, theme, level=level, options=options)

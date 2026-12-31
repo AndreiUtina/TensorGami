@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from tensorgami.render.canvas import Canvas, Paint
+from tensorgami.render.cards import badge_box, paint_badge, paint_cards
 from tensorgami.render.text import TextMeasurer
 from tensorgami.scene import Box, Group, Point, TextAnchor
 from tensorgami.style.glyphs import TextRole
@@ -18,11 +19,10 @@ def caption_boxes(group: Group, theme: Theme, measurer: TextMeasurer) -> list[Bo
         width = measurer.width(group.title, font)
         top = box.y + style.padding * 0.5 - font.size * 0.1
         boxes.append(Box(box.x + inset, top, width, font.size * 1.2))
-    if group.badge:  # a pill sitting on the top-right corner of the frame
-        font = theme.font(TextRole.BADGE)
-        width = measurer.width(group.badge, font) + 14
-        cx = box.right - style.corner_radius - width / 2
-        boxes.append(Box.centered(cx, box.y, width, font.size + 8))
+    if group.badge:  # sitting on the top-right corner of the frame
+        pill = badge_box(group.badge, Point(box.right, box.y), theme, measurer)
+        inside = style.corner_radius + pill.w / 2
+        boxes.append(Box(pill.x - inside, pill.y, pill.w, pill.h))
     return boxes
 
 
@@ -34,6 +34,7 @@ class GroupPainter:
         """The frame itself (painted first, behind everything)."""
         style = self._theme.group
         paint = Paint(style.fill, style.stroke, style.width, style.dash, style.fill_opacity)
+        paint_cards(canvas, group.box, group.copies, paint, style.corner_radius)
         canvas.rect(group.box, paint, style.corner_radius)
 
     def paint_labels(self, canvas: Canvas, group: Group) -> None:
@@ -46,6 +47,4 @@ class GroupPainter:
             canvas.rect(box.inflate(self._theme.metrics.label_halo), Paint(behind), radius=2)
             canvas.text(Point(box.x, box.cy), group.title, font, TextAnchor.START)
         if group.badge:
-            pill, font = boxes[-1], self._theme.font(TextRole.BADGE)
-            canvas.rect(pill, Paint(style.badge_fill, style.stroke, style.width), pill.h / 2)
-            canvas.text(pill.center, group.badge, font)
+            paint_badge(canvas, group.badge, boxes[-1], self._theme)

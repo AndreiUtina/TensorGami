@@ -31,6 +31,8 @@ def to_dict(graph: Graph) -> dict[str, Any]:
                 "label": g.label,
                 "category": g.category.value if g.category else None,
                 "count": g.count,
+                **({"repeat": g.repeat.value} if g.repeat else {}),
+                **({"folded": [list(ids) for ids in g.folded]} if g.folded else {}),
             }
             for g in graph.groups
         ],
@@ -57,6 +59,7 @@ def to_dict(graph: Graph) -> dict[str, Any]:
                 "source_port": e.source_port,
                 "target_port": e.target_port,
                 "shape": list(e.shape) if e.shape is not None else None,
+                **({"through": _param_out(e.through)} if e.through else {}),
             }
             for e in graph.edges
         ],
@@ -86,6 +89,8 @@ def from_dict(data: Mapping[str, Any], *, validate: bool = True) -> Graph:
                     label=g.get("label", ""),
                     category=OpCategory(g["category"]) if g.get("category") else None,
                     count=g.get("count", 1),
+                    repeat=RepeatKind(g["repeat"]) if g.get("repeat") else None,
+                    folded=tuple(tuple(ids) for ids in g.get("folded", ())),
                 )
                 for g in data["groups"]
             ),
@@ -112,6 +117,7 @@ def from_dict(data: Mapping[str, Any], *, validate: bool = True) -> Graph:
                     e.get("source_port", 0),
                     e.get("target_port", 0),
                     _shape_in(e["shape"]) if e.get("shape") is not None else None,
+                    _param_in(e.get("through", [])),
                 )
                 for e in data["edges"]
             ),

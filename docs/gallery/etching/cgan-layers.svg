@@ -88,7 +88,7 @@
       <polygon points="417.7,214 414.95,207 420.45,207" fill="#141414" stroke="#141414" stroke-width="0.5" stroke-linejoin="round"/>
     </g>
     <g class="tg-edge tg-edge-data">
-      <polyline points="417.7,602 417.7,638 541.7,638 541.7,647.7" fill="none" stroke="#141414" stroke-width="1" stroke-linejoin="round"/>
+      <polyline points="417.7,602 417.7,639 541.7,639 541.7,647.7" fill="none" stroke="#141414" stroke-width="1" stroke-linejoin="round"/>
       <polygon points="541.7,654 538.95,647 544.45,647" fill="#141414" stroke="#141414" stroke-width="0.5" stroke-linejoin="round"/>
     </g>
     <g class="tg-edge tg-edge-training">

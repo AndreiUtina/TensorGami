@@ -3,53 +3,93 @@
 A folded figure must stay true, which takes three rules: the copies do the same thing
 (:func:`signature`), one frame can show how they are wired to the rest of the network
 (:func:`_one_frame`), and the box that stays says only what holds for all of them
-(:func:`_for_all`).
+(:func:`for_all`).
 """
 
 from __future__ import annotations
 
 import dataclasses
+import re
 from bisect import bisect_left
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 
-from tensorgami.ir import Graph, Node, ParamValue, Repeat, RepeatKind
-from tensorgami.transforms.base import rebuild, without_groups
-from tensorgami.vocabulary import EdgeKind, OpCategory
+from tensorgami.ir import Edge, Graph, Group, Node, Repeat, RepeatKind, Shape
+from tensorgami.transforms.base import rebuild, settings, without_groups
+from tensorgami.vocabulary import CONTAINERS, EdgeKind
+
+#: Operations that find entries of a tensor: how many depends on its values
+FINDS = frozenset({"nonzero", "argwhere", "masked_select", "unique"})
+#: Operations that write into a tensor, ``out[rows] = x``: the result is as large as that tensor
+WRITES = frozenset({"setitem", "index_add", "index_copy", "index_put"}) | {
+    "masked_scatter",
+    "scatter",
+    "scatter_add",
+}
+
+NOTHING: Mapping[str, int] = MappingProxyType({})
 
 
-def signature(graph: Graph, group_id: str) -> tuple:
+def signature(graph: Graph, group_id: str, found: Mapping[str, int] = NOTHING) -> tuple:
     """What a group does: its type and sub-groups, its operations (op, category, name, settings,
-    shapes) in order, and their internal wiring. Equal signatures mean interchangeable copies."""
+    shapes) in order, and their internal wiring. Equal signatures mean interchangeable copies.
+    ``found``: see :func:`rows_found`."""
     nodes = graph.nodes_under(group_id)
     index = {n.id: i for i, n in enumerate(nodes)}
-    ops = tuple((n.op, n.category, n.label, _settings(n), n.output_shapes) for n in nodes)
     wiring = tuple(  # in argument order: a − b is not b − a
         tuple(
-            (index[e.source], e.source_port, e.kind)
+            (index[e.source], e.source_port, e.kind, e.through)
             for e in graph.in_edges(n.id)
             if e.source in index
         )
         for n in nodes
     )
-    groups = (graph.group(group_id), *graph.descendants(group_id))
-    return tuple((g.type_name, g.label, g.category) for g in groups), ops, wiring
+    groups = tuple(
+        (g.type_name, _own_name(g), g.category, g.count, g.repeat)
+        for g in (graph.group(group_id), *graph.descendants(group_id))
+    )
+    return groups, tuple(does(n, found) for n in nodes), wiring
 
 
-def _settings(node: Node) -> tuple:
-    """The settings that tell two layers apart: kernel, dilation, axis, slice… Copies may still
-    differ in what follows the depth, i.e. dropout rates and other decimal numbers (the scale of
-    a residual), and in the names of the weights they read."""
-    if node.category is OpCategory.REGULARIZATION:
-        return ()
-    return tuple((k, _no_decimals(v)) for k, v in sorted(node.params.items()) if k != "weights")
+def _own_name(group: Group) -> str:
+    """Its label, but for a container's that only says where it is (:func:`name_for_all`)."""
+    given = group.type_name in CONTAINERS and group.label == _place(group.module)
+    return "" if given else group.label
 
 
-def _no_decimals(value: ParamValue) -> ParamValue:
-    if isinstance(value, tuple):
-        return tuple(_no_decimals(v) for v in value)
-    return "decimal" if isinstance(value, float) else value
+def does(node: Node, found: Mapping[str, int] = NOTHING) -> tuple:
+    """What a box does, with whichever weights: equal for copies. (A table named after its
+    weight, such as ``layers.0.pos``, has no name of its own.)"""
+    label = "" if node.label == ", ".join(node.params.get("weights", ())) else node.label
+    shapes = node.output_shapes
+    if node.id in found:
+        shapes = tuple(_one_row(shape, found[node.id]) for shape in shapes)
+    return node.op, node.category, label, settings(node), shapes, node.count
+
+
+def _one_row(shape: Shape, rows: int) -> Shape:
+    at = shape.index(rows) if rows in shape else len(shape)
+    return *shape[:at], *(1 for _ in shape[at : at + 1]), *shape[at + 1 :]
+
+
+def rows_found(graph: Graph) -> dict[str, int]:
+    """Boxes that work on something found in the input, such as the tokens sent to one expert of
+    a mixture → how many rows that is. It depends on the input, so copies may differ in it."""
+    rows: dict[str, int] = {}
+    for n in graph.nodes:
+        op, sizes = n.op.rstrip("_"), [size for shape in n.output_shapes for size in shape]
+        if op in FINDS:
+            known = sizes[:1]
+        elif op in WRITES:
+            known = []
+        else:
+            known = [rows[e.source] for e in graph.in_edges(n.id) if e.source in rows]
+        for size in known:
+            if size in sizes:
+                rows[n.id] = size
+    return rows
 
 
 def _connected(graph: Graph, a: str, b: str) -> bool:
@@ -66,11 +106,13 @@ class DetectLayerRepeats:
     def apply(self, graph: Graph) -> Graph:
         in_repeat = {g for r in graph.repeats for g in r.groups}
         repeats = list(graph.repeats)
+        found = rows_found(graph)
         for parent in graph.groups:
             run: list[str] = []
             run_sig = None
             for child in [*graph.children(parent.id), None]:  # None flushes the last run
-                sig = signature(graph, child.id) if child and child.id not in in_repeat else None
+                alone = child is None or child.id in in_repeat
+                sig = None if alone else signature(graph, child.id, found)
                 extends = (
                     sig is not None and sig == run_sig and _connected(graph, run[-1], child.id)
                 )
@@ -97,6 +139,22 @@ class _Plan:
         return {n: k for unit in others for k, n in zip(kept, unit, strict=True)}
 
 
+def _places(plans: Iterable[_Plan]) -> dict[str, tuple[int, int]]:
+    """Each node of a plan → (which plan, which of its copies)."""
+    return {
+        n: (index, copy)
+        for index, plan in enumerate(plans)
+        for copy, unit in enumerate(plan.units)
+        for n in unit
+    }
+
+
+def _between_copies(place: Mapping[str, tuple[int, int]], edge: Edge) -> bool:
+    """Does an edge lead from one copy to another of the same plan?"""
+    a, b = place.get(edge.source), place.get(edge.target)
+    return a is not None and b is not None and a[0] == b[0] and a[1] != b[1]
+
+
 class FoldRepeats:
     """Keep the first copy of each repeat of the given kinds and mark it ``count = N``.
 
@@ -106,7 +164,8 @@ class FoldRepeats:
       feeds another part of the network, or reads something of its own), a new frame begins.
     * TIME: edges between steps become ``state`` loops on the first step (folded recurrence),
       and per-step inputs/outputs are re-attached to it. Recurrent *leaf* modules (a cell drawn
-      as one node per step) are folded the same way.
+      as one node per step) are folded the same way. Where other layers, which do not fold with
+      it, take part in the loop, a cell stays as it is.
 
     Repeats inside a repeat fold too. The copy that stays keeps the settings all copies share.
     Copies whose structure differs (data-dependent branches) are left alone.
@@ -135,7 +194,10 @@ class FoldRepeats:
             copies = {g for r in left for g in r.groups}
             outer = [r for r in left if copies.isdisjoint(_around(graph, r))]
             tried.update(r.id for r in outer)
-            plans = _layer_plans(graph, outer) if layers else _time_plans(graph, outer) + leaves
+            if layers:
+                plans = _layer_plans(graph, outer)
+            else:
+                plans = _without_cycles(graph, _time_plans(graph, outer) + leaves)
             leaves = []
             if plans:
                 graph = self._fold(graph, kind, plans)
@@ -144,14 +206,13 @@ class FoldRepeats:
 
     def _fold(self, graph: Graph, kind: RepeatKind, plans: list[_Plan]) -> Graph:
         mapping: dict[str, str] = {}  # node of a later copy → equivalent node of the first
-        copy_of: dict[str, tuple[int, int]] = {}  # node → (plan, copy)
+        copy_of = _places(plans)
         steps: dict[str, int] = {}  # kept node of a leaf module → count
-        counts: dict[str, int] = {}  # kept group → count
-        for index, plan in enumerate(plans):
+        stacks: dict[str, Sequence[str]] = {}  # kept group → all it stands for
+        for plan in plans:
             mapping |= plan.first()
-            copy_of |= {n: (index, copy) for copy, unit in enumerate(plan.units) for n in unit}
             if plan.groups:
-                counts[plan.groups[0]] = len(plan.units)
+                stacks[plan.groups[0]] = plan.groups
             else:
                 steps[plan.units[0][0]] = len(plan.units)
         twins: dict[str, list[Node]] = defaultdict(list)  # kept node → the same in other copies
@@ -161,26 +222,38 @@ class FoldRepeats:
         edges = []
         for e in graph.edges:
             a, b = copy_of.get(e.source), copy_of.get(e.target)
-            between = a is not None and b is not None and a[0] == b[0] and a[1] != b[1]
             if kind is RepeatKind.LAYERS and b is not None and b[1] > 0 and a != b:
                 continue  # into a later copy: the chain itself, or what the first copy shows
-            edge_kind = EdgeKind.STATE if between else e.kind
+            edge_kind = EdgeKind.STATE if _between_copies(copy_of, e) else e.kind
             source, target = mapping.get(e.source, e.source), mapping.get(e.target, e.target)
             if source == target and edge_kind is not EdgeKind.STATE:
                 continue
             edges.append(dataclasses.replace(e, source=source, target=target, kind=edge_kind))
         nodes = [
-            dataclasses.replace(_for_all(n, twins[n.id]), count=steps.get(n.id, n.count))
+            dataclasses.replace(for_all(n, twins[n.id]), count=steps.get(n.id, n.count))
             for n in graph.nodes
             if n.id not in mapping
         ]
         groups = [
-            dataclasses.replace(g, count=counts.get(g.id, g.count))
+            _stack(graph, stacks[g.id], kind) if g.id in stacks else g
             for g in without_groups(graph, {g for plan in plans for g in plan.groups[1:]})
         ]
         folded = {g for plan in plans for g in plan.groups}
         repeats = [r for r in graph.repeats if folded.isdisjoint(r.groups)]
+        edges = shaped(edges, nodes)
         return rebuild(graph, nodes=nodes, edges=edges, groups=groups, repeats=repeats)
+
+
+def _stack(graph: Graph, copies: Sequence[str], kind: RepeatKind) -> Group:
+    """The first of these groups, standing for all."""
+    first, *others = (graph.group(copy) for copy in copies)
+    folded = tuple(
+        tuple(x.id for x in (*graph.nodes_under(copy), graph.group(copy), *graph.descendants(copy)))
+        for copy in copies
+    )
+    return dataclasses.replace(
+        name_for_all(first, others), count=len(copies), repeat=kind, folded=folded
+    )
 
 
 def _around(graph: Graph, repeat: Repeat) -> list[str]:
@@ -188,7 +261,7 @@ def _around(graph: Graph, repeat: Repeat) -> list[str]:
     return [g.id for g in graph.ancestors(repeat.groups[0])]
 
 
-def _for_all(node: Node, twins: list[Node]) -> Node:
+def for_all(node: Node, twins: list[Node]) -> Node:
     """The kept node as it holds for every copy. A dropout rate, a constant or a weight's path
     that is the first copy's alone would read as if all copies had it."""
     params = {
@@ -201,7 +274,52 @@ def _for_all(node: Node, twins: list[Node]) -> Node:
     if any(t.label != label for t in twins):  # named after its weight: layers.0.pos → pos
         ends = {n.label.rpartition(".")[2] for n in (node, *twins)}
         label = ends.pop() if len(ends) == 1 else ""
-    return dataclasses.replace(node, params=params, label=label)
+    elif not label and node.op in CONTAINERS:
+        label = _place_for_all([n.module for n in (node, *twins)])
+    outputs = [n.output_shapes for n in (node, *twins)]
+    if len({tuple(map(len, shapes)) for shapes in outputs}) == 1:
+        shapes = tuple(_size_for_all(copies) for copies in zip(*outputs, strict=True))
+    else:
+        shapes = node.output_shapes
+    return dataclasses.replace(node, params=params, label=label, output_shapes=shapes)
+
+
+def _size_for_all(copies: Sequence[Shape]) -> Shape:
+    """Unknown where it differs: each expert has its own number of tokens."""
+    return tuple(d[0] if len(set(d)) == 1 else None for d in zip(*copies, strict=True))
+
+
+def shaped(edges: Iterable[Edge], nodes: Iterable[Node]) -> list[Edge]:
+    """The edges with the shapes that their sources have now."""
+    outputs = {n.id: n.output_shapes for n in nodes}
+    return [
+        dataclasses.replace(e, shape=outputs[e.source][e.source_port])
+        if e.shape is not None and e.source_port < len(outputs[e.source])
+        else e
+        for e in edges
+    ]
+
+
+def name_for_all(group: Group, twins: list[Group]) -> Group:
+    """The kept group, with a name that holds for every copy."""
+    if group.label or group.type_name not in CONTAINERS:
+        return group
+    label = _place_for_all([g.module for g in (group, *twins)])
+    return dataclasses.replace(group, label=label)
+
+
+def _place_for_all(modules: list[str]) -> str:
+    """A container is named by its place in the model. ``experts.0``, ``experts.1``, … are
+    ``experts``; ``critic1`` and ``critic2`` are ``critic``."""
+    alike = len({m.rpartition(".")[2] for m in modules}) == 1  # then it can stay as it is
+    return "" if alike else _place(modules[0])
+
+
+def _place(module: str) -> str:
+    for part in reversed(module.split(".")):
+        if name := re.sub(r"\d+", "", part).strip("_"):
+            return name
+    return ""
 
 
 def _units(graph: Graph, repeat: Repeat) -> list[list[str]]:
@@ -211,6 +329,39 @@ def _units(graph: Graph, repeat: Repeat) -> list[list[str]]:
 def _time_plans(graph: Graph, repeats: list[Repeat]) -> list[_Plan]:
     plans = [_Plan(_units(graph, r), r.groups) for r in repeats]
     return [p for p in plans if all(_same_ops(graph, p.units[0], u) for u in p.units[1:])]
+
+
+def _without_cycles(graph: Graph, plans: list[_Plan]) -> list[_Plan]:
+    """The plans after which tensors still flow one way only, but for the state of a loop."""
+    if _one_way(graph, plans):
+        return plans
+    kept: list[_Plan] = []
+    for plan in plans:
+        if _one_way(graph, [*kept, plan]):
+            kept.append(plan)
+    return kept
+
+
+def _one_way(graph: Graph, plans: list[_Plan]) -> bool:
+    place = _places(plans)
+    kept = {n: k for plan in plans for n, k in plan.first().items()}
+    readers: dict[str, list[str]] = defaultdict(list)
+    waits_for: dict[str, int] = defaultdict(int)
+    for e in graph.edges:
+        source, target = kept.get(e.source, e.source), kept.get(e.target, e.target)
+        if e.kind is EdgeKind.STATE or source == target or _between_copies(place, e):
+            continue
+        readers[source].append(target)
+        waits_for[target] += 1
+    ready = [n.id for n in graph.nodes if n.id not in kept and not waits_for[n.id]]
+    done = 0
+    while ready:
+        done += 1
+        for reader in readers[ready.pop()]:
+            waits_for[reader] -= 1
+            if not waits_for[reader]:
+                ready.append(reader)
+    return done == len(graph.nodes) - len(kept)
 
 
 def _layer_plans(graph: Graph, repeats: list[Repeat]) -> list[_Plan]:

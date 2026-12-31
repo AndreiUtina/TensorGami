@@ -3,7 +3,8 @@
 Every figure on this page is drawn **automatically** from a PyTorch model with `tg.draw`: the
 model is traced, simplified to the chosen level and laid out; nothing is positioned by hand.
 The models are the small reference implementations in [`tests/models/`](../../tests/models/),
-one per family (CNN, LSTM, ConvLSTM, cGAN, VAE, Transformer, pix2pix), and AlexNet from
+one per family (CNN, LSTM, ConvLSTM, cGAN, VAE, Transformer, pix2pix) and two with loops in their
+code (a mixture of experts, a Fourier neural operator), and AlexNet from
 [`examples/alexnet.py`](../../examples/alexnet.py). Every figure exists in each built-in
 style: `default` on this page, [`origami/`](origami/) and [`origami-extended/`](origami-extended/)
 below.
@@ -77,7 +78,7 @@ top layer feeds the 1×1 convolution.
 ![ConvLSTM, unrolled](convlstm.svg)
 
 With `view="block"` each layer is one cell, drawn once with its recurrent h/c state loops
-(■ = one-step delay) and marked ×3 for the three time steps.
+(■ = one-step delay) and marked "×3 steps".
 
 ![ConvLSTM, folded](convlstm-folded.svg)
 
@@ -111,6 +112,24 @@ GAN loss trains both networks, the L1 loss between fake and real B the generator
 ## Transformer encoder: top to bottom
 
 ![Transformer](transformer.svg)
+
+## Loops in the code: one drawn for all
+
+What a loop in `forward` repeats is drawn once as well, though no module encloses it. In a mixture
+of experts, eight equal networks work side by side on the same input. One of them is drawn, on top
+of a pile of cards, marked ×8:
+
+![Mixture of experts](mixture-of-experts.svg)
+
+(Here every expert reads all tokens. Where a router sends each token to some of them, they fold as
+well, but one that gets no token of the example input does not run, so it is not counted.)
+
+The Fourier neural operator loops over two lists of layers at once, so what repeats has no name of
+its own. A frame without one holds a single pass, marked ×4:
+
+![Fourier neural operator](fourier-operator.svg)
+
+If each pass runs the same layers again, as in the ConvLSTM above, the badge says "×3 steps".
 
 ## AlexNet
 

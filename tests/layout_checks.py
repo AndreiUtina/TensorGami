@@ -11,15 +11,17 @@ from itertools import combinations
 from tensorgami.ir import Graph
 from tensorgami.layout.label_places import Stretch, stretches
 from tensorgami.render import default_painters
+from tensorgami.render.cards import beside_card, pile_badge
 from tensorgami.render.edges import EdgeRouter
 from tensorgami.render.groups import caption_boxes
 from tensorgami.render.text import HeuristicTextMeasurer
-from tensorgami.scene import Box, Edge, Node, Point, Scene
+from tensorgami.scene import Box, Edge, Group, Node, Point, Scene
 from tensorgami.style import TextRole, Theme
 
 EPS = 0.5
 APART = 3.0  # lines closer than this look like one
 BORDER = 8.0  # between any wire and the edge of the figure
+CLEAR = 8.0  # between a box or its cards and a frame around it, or a wire that runs along it
 
 Wires = list[tuple[Edge, list[Point]]]
 Line = tuple[*Stretch, int]  # a straight part of a wire, and the wire's place in the list
@@ -167,20 +169,55 @@ def _shapes(theme: Theme, found: Wires) -> list[tuple[Edge, Box]]:
     return shapes
 
 
-def check_labels(scene: Scene, theme: Theme, found: Wires) -> None:
-    """No tensor shape covers a box, a frame's title or another shape, or leaves the page."""
-    labels = [(edge.label, box) for edge, box in _shapes(theme, found)]
-    page = Box(0, 0, scene.width, scene.height)
+def _captions(scene: Scene, theme: Theme) -> list[tuple[str, Box]]:
+    """The titles and badges of all frames, and the badges of the piles of cards."""
     measurer = HeuristicTextMeasurer()
-    captions = [box for g in scene.groups for box in caption_boxes(g, theme, measurer)]
-    for text, box in labels:
-        assert inside(box, page), f"the shape {text} leaves the page"
-        for n in scene.nodes:
-            assert not overlap(box, n.box, pad=1), f"the shape {text} covers the box {n.id}"
-        for caption in captions:
-            assert not overlap(box, caption, pad=1), f"the shape {text} covers a title"
-    for (text, box), (other, other_box) in combinations(labels, 2):
-        assert not overlap(box, other_box, pad=1), f"the shapes {text} and {other} overlap"
+    return [
+        *((g.id, box) for g in scene.groups for box in caption_boxes(g, theme, measurer)),
+        *((n.id, pile_badge(n, theme, measurer)) for n in scene.nodes if n.copies > 1),
+    ]
+
+
+def check_labels(scene: Scene, theme: Theme, found: Wires) -> None:
+    """No tensor shape, title or badge covers a box or another one of them, or leaves the page."""
+    shapes = [(f"the shape {edge.label}", "", box) for edge, box in _shapes(theme, found)]
+    captions = [(f"a caption of {owner}", owner, box) for owner, box in _captions(scene, theme)]
+    page = Box(0, 0, scene.width, scene.height)
+    for name, owner, box in (texts := shapes + captions):
+        assert inside(box, page), f"{name} leaves the page"
+        for n in scene.nodes:  # the badge of a pile sits on the corner of the pile itself
+            assert n.id == owner or not overlap(box, n.box, pad=1), f"{name} covers the box {n.id}"
+        for g in scene.groups:  # on the line of another frame it would look like that one's
+            on_it = overlap(box, g.box) and not inside(box.inflate(2), g.box)
+            assert owner in ("", g.id) or not on_it, f"{name} lies on the frame {g.id}"
+    for (name, _, box), (other, _, other_box) in combinations(texts, 2):
+        assert not overlap(box, other_box, pad=1), f"{name} covers {other}"
+
+
+def check_cards(scene: Scene, theme: Theme, found: Wires) -> None:
+    """Behind a box or a frame that stands for copies side by side, the cards of the others
+    show. They keep the distances that a box does; a wire may cross them, but not run along, and
+    no tensor shape is written on them."""
+    page = Box(0, 0, scene.width, scene.height)
+    shapes = _shapes(theme, found)
+    for card in (*scene.nodes, *scene.groups):
+        for below, cards in enumerate(beside_card(card.box, card.copies)):  # and to the right
+            room = cards.inflate(CLEAR)
+            assert inside(room, page), f"the cards of {card.id} reach the edge of the page"
+            for other in (*scene.nodes, *scene.groups):
+                around = isinstance(other, Group) and inside(room, other.box)
+                clear = other is card or around or not overlap(room, other.box, pad=1)
+                assert clear, f"{other.id} lies on the cards of {card.id}"
+            for edge, text in shapes:
+                assert not overlap(text, cards), f"the shape {edge.label} is on those of {card.id}"
+            across = (room.y, room.bottom) if below else (room.x, room.right)
+            start, end = (cards.x, cards.right) if below else (cards.y, cards.bottom)
+            for edge, path in found:
+                for level, line, a, b in stretches(path):
+                    along = level == bool(below) and a < end and b > start
+                    assert not (along and across[0] < line < across[1]), (
+                        f"{edge.source}→{edge.target} runs along the cards of {card.id}"
+                    )
 
 
 def check_patches(scene: Scene, theme: Theme) -> None:
@@ -219,7 +256,8 @@ def check_scene(scene: Scene, graph: Graph, theme: Theme, *, monotonic: str | No
         chain = [node.group, *(a.id for a in graph.ancestors(node.group))]
         for gid in chain:
             if gid in frames:
-                assert inside(nodes[node.id].box, frames[gid]), f"{node.id} outside frame {gid}"
+                room = nodes[node.id].box.inflate(CLEAR)
+                assert inside(room, frames[gid]), f"{node.id} is not well inside frame {gid}"
     for gid, frame in frames.items():
         members = {n.id for n in graph.nodes_under(gid)}
         for nid, n in nodes.items():
@@ -236,6 +274,7 @@ def check_scene(scene: Scene, graph: Graph, theme: Theme, *, monotonic: str | No
     check_clear_of_boxes(found, lines, nodes)
     check_tracks(found, lines, graph)
     check_labels(scene, theme, found)
+    check_cards(scene, theme, found)
     for edge, path in found:
         low = min(min(p.x, p.y, scene.width - p.x, scene.height - p.y) for p in path)
         assert low > BORDER - EPS, f"{edge.source}→{edge.target} runs {low:.1f} px from the border"

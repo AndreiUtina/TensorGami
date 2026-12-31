@@ -6,15 +6,19 @@ import re
 from dataclasses import dataclass
 from enum import IntEnum
 
-from tensorgami.ir import MODELS, Graph, RepeatKind
+from tensorgami.ir import LOOP, MODELS, Graph, RepeatKind
 from tensorgami.transforms.base import Pipeline
 from tensorgami.transforms.cleanup import (
     FoldIntoPrevious,
+    JoinIndexedSums,
     PruneEmptyGroups,
     RemoveConstants,
+    RemoveDeadEnds,
     RemoveLayoutOps,
+    RemoveZeroSums,
 )
 from tensorgami.transforms.collapse import CollapseCells, CollapseGroups, CollapseToSystem
+from tensorgami.transforms.loops import FoldLoops
 from tensorgami.transforms.recurrence import DetectRecurrence
 from tensorgami.transforms.repeats import DetectLayerRepeats, FoldRepeats
 
@@ -68,11 +72,12 @@ def details(graph: Graph) -> list[Level | Depth]:
     layers = simplify(graph)
     several = MODELS in graph.metadata
     around, least = (1, 0) if several else (0, 1)  # depths are counted inside each model
-    deepest = max((layers.depth(g.id) for g in layers.groups), default=0) - around
+    modules = [g.id for g in layers.groups if g.type_name != LOOP]
+    deepest = max(layers.depth(module) for module in modules) - around
     found: list[Level | Depth] = [Level.LAYERS]
     boxes = len(layers.nodes)
-    for modules in reversed(range(least, deepest + 1)):
-        level = Level.parse(Depth(modules))
+    for depth in reversed(range(least, deepest + 1)):
+        level = Level.parse(Depth(depth))
         left = len(simplify(graph, level).nodes)
         if left < boxes:
             found.append(level)
@@ -91,9 +96,15 @@ def pipeline_for(
     detect = [DetectRecurrence(), DetectLayerRepeats()]
     if level in (Level.OPERATORS, Level.CELLS):
         return Pipeline(detect)
+    depth = None if level is Level.LAYERS else getattr(level, "modules", 1)
+    loops = FoldLoops(depth, layers=fold_layers, time=fold_time, closed=CollapseCells().categories)
     tidy = [
+        JoinIndexedSums(),
         RemoveLayoutOps(),
         RemoveConstants(),
+        *([loops] if fold_layers or fold_time else []),
+        RemoveZeroSums(),
+        RemoveDeadEnds(),
         FoldIntoPrevious(),
         CollapseCells(),
         PruneEmptyGroups(),
@@ -103,7 +114,6 @@ def pipeline_for(
     if level is Level.LAYERS:
         return Pipeline(detect + tidy + ([FoldRepeats(layers + time)] if layers + time else []))
     # a stage says how many layers it holds: count them before its equal layers fold into one
-    depth = level.modules if isinstance(level, Depth) else 1
     stages = [CollapseGroups(depth), *([FoldRepeats(layers)] if layers else [])]
     once = [FoldRepeats(time)] if time else []
     return Pipeline(detect + tidy + once + stages + [PruneEmptyGroups()])

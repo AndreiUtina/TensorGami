@@ -109,12 +109,12 @@
     </g>
   </g>
   <g class="tg-labels">
-    <rect x="173.82" y="56.25" width="25.18" height="17.5" rx="8.75" fill="#ffffff" stroke="#868b94" stroke-width="0.8" stroke-linejoin="round"/>
-    <text x="186.41" y="68.33" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" font-weight="600" text-anchor="middle" fill="#4b5563">×3</text>
-    <rect x="173.82" y="135.25" width="25.18" height="17.5" rx="8.75" fill="#ffffff" stroke="#868b94" stroke-width="0.8" stroke-linejoin="round"/>
-    <text x="186.41" y="147.32" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" font-weight="600" text-anchor="middle" fill="#4b5563">×3</text>
-    <rect x="98" y="52.1" width="49.09" height="14.8" rx="2" fill="#ffffff"/>
-    <text x="122.55" y="62.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#5b616b">3×1×16×16</text>
+    <rect x="145.63" y="56.25" width="53.37" height="17.5" rx="8.75" fill="#ffffff" stroke="#868b94" stroke-width="0.8" stroke-linejoin="round"/>
+    <text x="172.31" y="68.33" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" font-weight="600" text-anchor="middle" fill="#4b5563">×3 steps</text>
+    <rect x="145.63" y="135.25" width="53.37" height="17.5" rx="8.75" fill="#ffffff" stroke="#868b94" stroke-width="0.8" stroke-linejoin="round"/>
+    <text x="172.31" y="147.32" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" font-weight="600" text-anchor="middle" fill="#4b5563">×3 steps</text>
+    <rect x="98" y="39.1" width="49.09" height="14.8" rx="2" fill="#ffffff"/>
+    <text x="122.55" y="49.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#5b616b">3×1×16×16</text>
     <rect x="98" y="126.1" width="39.1" height="14.8" rx="2" fill="#ffffff"/>
     <text x="117.55" y="136.65" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" text-anchor="middle" fill="#5b616b">8×16×16</text>
     <rect x="98" y="250.1" width="39.1" height="14.8" rx="2" fill="#ffffff"/>

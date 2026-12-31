@@ -79,6 +79,10 @@ cross; where two wires change places, one of them changes tracks half-way (`layo
   (`layout/training.py`). They look for simple ways only; where there is none, an arrow may still
   pass through a box (in 4 of 400 random systems of several models).
 
+- Behind a box or frame that stands for copies side by side there are cards: one for two copies, two
+  for more, each 5 px further to the right and down (`render/cards.py`). They belong to its size, so
+  nothing else comes near them. A wire that leaves the box starts at the last card.
+
 Not chosen: a general router that searches a path for every wire. It would find those last ways,
 but wires with the same job could take different forms, and a small change of the network could
 redraw wires far away from it.

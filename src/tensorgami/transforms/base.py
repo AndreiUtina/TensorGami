@@ -7,10 +7,10 @@ modified (graphs are immutable).
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from typing import Protocol
 
-from tensorgami.ir import Edge, Graph, GraphValidator, Group, Node, Repeat
+from tensorgami.ir import Edge, Graph, GraphValidator, Group, Node, ParamValue, Repeat
 from tensorgami.vocabulary import EdgeKind, OpCategory
 
 
@@ -71,20 +71,46 @@ def rebuild(
 def normalize_edges(edges: Iterable[Edge]) -> list[Edge]:
     """Drop duplicates (same source port, target and kind) and number each target's input
     ports 0, 1, … in order."""
-    seen: set[tuple] = set()
-    unique: list[Edge] = []
+    unique: dict[tuple, Edge] = {}
     for e in edges:
-        key = (e.source, e.source_port, e.target, e.kind)
-        if key not in seen:
-            seen.add(key)
-            unique.append(e)
+        first = unique.setdefault((e.source, e.source_port, e.target, e.kind), e)
+        if e.through != first.through:  # one tensor read in two ways: x and its transpose
+            ways = (*first.through, *e.through)
+            unique[e.source, e.source_port, e.target, e.kind] = dataclasses.replace(
+                first, through=ways
+            )
     next_port: dict[str, int] = {}
     out = []
-    for e in unique:
+    for e in unique.values():
         port = next_port.get(e.target, 0)
         next_port[e.target] = port + 1
         out.append(e if e.target_port == port else dataclasses.replace(e, target_port=port))
     return out
+
+
+#: ``params`` key of the first ``+`` of a running total (``total = 0``, then ``total + x``), which
+#: has a single input. It stays while loops are looked for, so that every pass has its ``+``.
+FROM_ZERO = "from_zero"
+
+#: Arithmetic, where a whole number is a scale or a shift like any other: ``2**i * x``
+ARITHMETIC = frozenset({"add", "sub", "mul", "div", "true_divide", "pow"})
+
+
+def settings(node: Node) -> tuple:
+    """The settings that tell two layers apart: kernel, dilation, axis, slice… Copies may still
+    differ in what follows the depth, i.e. dropout rates and other decimal numbers (the scale of
+    a residual), and in the names of the weights they read."""
+    if node.category is OpCategory.REGULARIZATION:
+        return ()
+    free = ("weights", FROM_ZERO)
+    numbers = (float, int) if node.op.rstrip("_") in ARITHMETIC else (float,)
+    return tuple((k, _without(numbers, v)) for k, v in sorted(node.params.items()) if k not in free)
+
+
+def _without(numbers: tuple[type, ...], value: ParamValue) -> ParamValue:
+    if isinstance(value, tuple):
+        return tuple(_without(numbers, v) for v in value)
+    return "number" if type(value) in numbers else value
 
 
 def data_inputs(graph: Graph, node_id: str) -> list[Edge]:
@@ -104,14 +130,16 @@ def collapse(
     units: Mapping[str, tuple[set[str], Callable[[list[tuple[str, int]]], Node]]],
     *,
     removed_groups: set[str] = frozenset(),
+    back: Collection[Edge] = (),
 ) -> Graph:
     """Replace each unit (a set of node ids) by one summary node.
 
     ``units`` maps a key to ``(node ids, make_node)``; ``make_node`` receives the unit's
     distinct outgoing (node, port) pairs in order and returns the summary node, whose output
     port *k* stands for the *k*-th pair. Copies of one module number their outputs alike, also
-    if only one of them has a certain tensor read outside. Edges inside a unit disappear; edges
-    crossing its border are re-attached to the summary node.
+    if only one of them has a certain tensor read outside. Edges inside a unit disappear, but for
+    those in ``back``, which lead from the summary node to itself; edges crossing its border are
+    re-attached to the summary node.
     """
     owner: dict[str, str] = {}
     for key, (members, _) in units.items():
@@ -120,7 +148,7 @@ def collapse(
     exits: dict[str, list[tuple[str, int]]] = {key: [] for key in units}
     for e in graph.edges:
         key = owner.get(e.source)
-        if key is not None and owner.get(e.target) != key:
+        if key is not None and (owner.get(e.target) != key or e in back):
             pair = (e.source, e.source_port)
             if pair not in exits[key]:
                 exits[key].append(pair)
@@ -151,7 +179,7 @@ def collapse(
     edges: list[Edge] = []
     for e in graph.edges:
         src_key, tgt_key = owner.get(e.source), owner.get(e.target)
-        if src_key is not None and src_key == tgt_key:
+        if src_key is not None and src_key == tgt_key and e not in back:
             continue
         source, port = e.source, e.source_port
         if src_key is not None:

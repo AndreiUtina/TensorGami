@@ -33,14 +33,15 @@ from tensorgami.views import get_view
 from tensorgami.vocabulary import OpCategory as C
 
 
-def chain(length: int):
+def chain(length: int) -> Graph:
+    """Layers that differ in what is not written on them: nothing folds."""
     b = GraphBuilder("chain")
-    prev = b.input((1, 3, 32, 32))
-    for k in range(length):
-        n = b.node("Conv2d", category=C.CONV, module=f"conv{k}", outputs=[(1, 16, 32, 32)])
-        b.edge(prev, n)
-        prev = n
-    b.output(prev)
+    layers = [
+        b.node("Conv2d", category=C.CONV, params={"padding": k}, outputs=[(1, 16, 32, 32)])
+        for k in range(length)
+    ]
+    b.chain([b.input((1, 3, 32, 32)), *layers])
+    b.output(layers[-1])
     return b.build()
 
 
@@ -295,12 +296,14 @@ def tower(stages: int, blocks: int, layers: int) -> Graph:
 
 
 def branches(count: int, length: int) -> Graph:
-    """Chains of layers side by side, then a merge."""
+    """Chains of layers side by side, all different, then a merge."""
     b = GraphBuilder("branches")
     x, ends = b.input((1, 8)), []
     for k in range(count):
+        size = [(1, 8 * (k + 1))]
         layers = [
-            b.node("Linear", category=C.LINEAR, outputs=[(1, 8 * (k + 1))]) for _ in range(length)
+            b.node("Linear", category=C.LINEAR, params={"rank": (k, i)}, outputs=size)
+            for i in range(length)
         ]
         b.chain([x, *layers])
         ends.append(layers[-1])

@@ -69,6 +69,7 @@ class _Frame:
     kind: str  # "group" | "leaf" | "inner" (inside a leaf: not recorded)
     group: str = ROOT
     call_index: int = 0
+    given: dict[int, int] = field(default_factory=dict)  # a leaf's inputs, see _versions
 
 
 class Recorder:
@@ -128,7 +129,8 @@ class Recorder:
         self._calls[id(module)] += 1
         path = self._paths.get(id(module), "")
         if self._is_leaf(module, path):
-            self._stack.append(_Frame(module, "leaf", self._group, call))
+            given = _versions((args, kwargs))
+            self._stack.append(_Frame(module, "leaf", self._group, call, given))
             return
         if module is self.model and call == 0:
             group_id = ROOT
@@ -141,7 +143,9 @@ class Recorder:
             )
         self._stack.append(_Frame(module, "group", group_id, call))
 
-    def _post(self, module: nn.Module, args: tuple, kwargs: dict, output: Any) -> None:
+    def _post(self, module: nn.Module, args: tuple, kwargs: dict, output: Any) -> Any:
+        """Record the call. What it returns (if anything) replaces the module's output."""
+        output = _apart(output, self._stack[-1].given)
         frame = self._stack.pop()
         if frame.kind == "group" and self._capture and output is not None:
             first = next(iter_tensors(output), None)
@@ -149,7 +153,7 @@ class Recorder:
             if summary is not None:
                 self.calls[frame.group] = summary
         if frame.kind != "leaf" or output is None:  # output is None when forward raised
-            return
+            return None
         path = self._paths.get(id(module), "")
         outputs = list(iter_tensors(output))
         self.ops.append(
@@ -166,13 +170,14 @@ class Recorder:
                 summary=self._summary(outputs),
             )
         )
+        return output
 
     # ------------------------------------------------------------------ functions
 
     def on_function(self, func: Any, args: tuple, kwargs: dict, output: Any) -> None:
         if self._inside_leaf:
             return
-        name = _function_name(func)
+        name = _exact(_function_name(func), args, kwargs)
         outputs = list(iter_tensors(output))
         if name == "setitem" and args and isinstance(args[0], torch.Tensor):
             outputs = [args[0]]  # x[...] = y mutates x: x now depends on y
@@ -211,9 +216,24 @@ class _FunctionMode(TorchFunctionMode):
 
     def __torch_function__(self, func, types, args=(), kwargs=None):
         kwargs = kwargs or {}
-        output = func(*args, **kwargs)
+        given = _versions((args, kwargs))
+        output = _apart(func(*args, **kwargs), given)
         self._recorder.on_function(func, args, kwargs, output)
         return output
+
+
+def _versions(obj: Any) -> dict[int, int]:
+    """Each tensor in ``obj`` → how many times it was changed in place so far."""
+    return {id(t): t._version for t in iter_tensors(obj) if not t.is_inference()}
+
+
+def _apart(output: Any, given: dict[int, int]) -> Any:
+    """What changes nothing (dropout in eval mode) gives back the very tensor it was ``given``.
+    Later reads of that tensor and of the result would look the same, so the result becomes a
+    view of it. Changed in place, it stays: then both really are the new tensor."""
+    if isinstance(output, torch.Tensor) and given.get(id(output), -1) == output._version:
+        return output.view_as(output)
+    return output
 
 
 def _function_name(func: Any) -> str:
@@ -221,6 +241,15 @@ def _function_name(func: Any) -> str:
     if name == "__get__":  # properties such as .T or .mT arrive as descriptor getters
         name = getattr(getattr(func, "__self__", None), "__name__", "attribute")
     return normalize_op_name(name)
+
+
+def _exact(name: str, args: tuple, kwargs: dict) -> str:
+    """Two functions with one name each: ``x[mask]`` picks entries, as ``masked_select`` does, and
+    ``where(mask)`` finds them, as ``nonzero`` does. How many depends on the values; not so for
+    ``x[index]`` and ``where(mask, a, b)``."""
+    if name == "getitem" and any(t.dtype is torch.bool for t in iter_tensors(args[1:])):
+        return "masked_select"
+    return "nonzero" if name == "where" and len(args) + len(kwargs) == 1 else name
 
 
 def _scalars(args: tuple, kwargs: dict) -> dict[str, Any]:

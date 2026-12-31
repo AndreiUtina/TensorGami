@@ -1,6 +1,7 @@
-"""The acceptance gallery (roadmap step 12): the reference models, AlexNet, ResNet and the composed
-figures (a cGAN, a VAE with its losses, pix2pix whole), drawn with ``tg.draw`` in every view
-that suits them, once per built-in style; and a few of them running, as GIFs (step 14).
+"""The acceptance gallery (roadmap step 12): the reference models, AlexNet, ResNet, two networks
+with loops in their code and the composed figures (a cGAN, a VAE with its losses, pix2pix whole),
+drawn with ``tg.draw`` in every view that suits them, once per built-in style; and a few of them
+running, as GIFs (step 14).
 
 ``tests/test_gallery.py`` redraws every figure and checks it against the committed SVG (and
 against the layout invariants), so a change to the drawing shows up as a failing test. After
@@ -14,6 +15,7 @@ an intended change, rebuild and review the figures::
 from __future__ import annotations
 
 import sys
+import warnings
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -26,15 +28,19 @@ from alexnet import AlexNet  # noqa: E402
 from images import sample_image  # noqa: E402
 from models import REFERENCE  # noqa: E402
 from models.pix2pix import ConditionalDiscriminator  # noqa: E402
+from models.zoo import ZOO  # noqa: E402
 from resnet import resnet18  # noqa: E402
 
 import tensorgami as tg  # noqa: E402
+from tensorgami.importers import UnclassifiedOpWarning  # noqa: E402
 from tensorgami.style import available_styles  # noqa: E402
 
 MODELS = {
     **REFERENCE,
     "alexnet": (AlexNet, lambda: torch.randn(1, 3, 224, 224)),
     "resnet18": (resnet18, lambda: torch.randn(1, 3, 224, 224)),
+    "mixture_of_experts": (ZOO["moe"].make, ZOO["moe"].example),
+    "fourier_operator": (ZOO["fno"].make, ZOO["fno"].example),
 }
 
 FIGURES = {  # file name: (model, tg.draw options besides the style)
@@ -58,6 +64,8 @@ FIGURES = {  # file name: (model, tg.draw options besides the style)
     "alexnet-stages": ("alexnet", {"level": 1}),
     "alexnet-volume": ("alexnet", {"level": 2, "view": "volume"}),
     "resnet18": ("resnet18", {"level": 2}),  # frames wrapped into rows inside frames
+    "mixture-of-experts": ("mixture_of_experts", {"level": 2}),  # side by side: a pile of cards
+    "fourier-operator": ("fourier_operator", {"level": 2}),  # a loop over lists of layers
     # variants (step 13): recoloured for slides and for black-and-white print
     "alexnet-dark": ("alexnet", {"level": 2, "variant": "dark"}),
     "alexnet-greyscale": ("alexnet", {"level": 2, "variant": "greyscale"}),
@@ -211,6 +219,7 @@ def build_animations() -> list[Path]:
 
 
 if __name__ == "__main__":
+    warnings.simplefilter("ignore", UnclassifiedOpWarning)  # the Fourier operator's FFTs
     styles = [a for a in sys.argv[1:] if not a.startswith("--")]
     animations = "--animations" in sys.argv or not sys.argv[1:]
     if styles or not animations:

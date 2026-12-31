@@ -24,7 +24,8 @@ their module path, the producing operation of every input tensor, and output sha
 - **`Group`**: a node of the module tree (path, type name, label, category override) with
   child groups and member nodes. This is the hierarchy that levels of detail collapse.
 - **`Repeat`**: a group recognised as N repetitions of the same structure, either sequential
-  layers or the time steps of a recurrent cell.
+  layers or the time steps of a recurrent cell. Once folded, the group that stays carries the
+  `count`, how the N work together (`repeat: RepeatKind`), and the ids of all it stands for.
 - **Graph inputs and outputs** are explicit nodes (category `io`).
 
 Rules:
@@ -52,12 +53,52 @@ stack inside a time step is cut at the same copies in every step.
 A count is never lost on the way: a stage counts the layers of every copy, and a block folded
 ×N keeps its frame inside a U.
 
+*Loops in the code (2026-12-31):* a loop in `forward` leaves no module that could fold, only the same
+boxes again and again. `FoldLoops` looks for such runs, and their wiring says what they are:
+
+| `RepeatKind` | Its passes | Badge |
+|---|---|---|
+| `PARALLEL` | read nothing of each other: experts, attention heads | ×8, on a pile of cards |
+| `LAYERS` | each reads the one before, with weights of its own | ×4 |
+| `TIME` | the same, with the same weights again: a solver, a decoder | ×4 steps |
+
+The first pass stands for all if it can show how they are wired:
+
+- Every pass reads the same: its own boxes, the pass before it, and the same tensors from outside,
+  or each a part of its own, in order (the steps of a sequence).
+- What goes from pass to pass is seen where it enters the frame and where it leaves. A `state` edge
+  leads back from the end to the start if it does not do both (a state that begins at zero), or if
+  every pass reads the tensor that it begins with: `h = f(h) + x`, where `h` starts from `x`, would
+  look like `x + f(x)` otherwise. The edge stays, as a loop on the box, when the module is closed.
+- Side by side, one box takes the results of all, or each has an output of its own. A chain of sums
+  or of writes into one tensor (`total += expert(x)`) counts as one such box, from the first result
+  to the last. What is added before or after them has a box of its own.
+- One after another, nothing outside reads a layer in the middle. The results of all steps may go to
+  one box (the words of a decoder); what a step hands to the next then has its edge back. And this
+  box takes nothing that only the last step gives: it would look as if every step gave it.
+- The passes run modules of the same name but for its numbers (`experts.0`, `experts.1`), so that
+  `mu` and `logvar` stay two layers.
+- Folding saves at least four boxes: three equal layers in a row are easier to read as three.
+
+How many rows an operation picks by a mask depends on the input (the tokens for one expert), so
+copies may differ in that size. It is unknown in the box that stays (`None`, drawn as `?`).
+
+The frame around such a pass is a group of type `LOOP`. It has no name, and it is no level of the
+hierarchy: `level="depth 1"` closes the modules inside it, too. Edges remember in `through` which
+operations were left out along them (a slice, a transpose), because copies that differ there are no
+copies.
+
+`tests/fold_checks.py` states what a true fold is a second time, independently of the code that
+folds. The tests ask it about the test networks and about loops made up at random.
+
 ## Alternatives considered
 
 - **networkx graphs.** They are flexible, but untyped (attributes are free-form dicts), add a
   runtime dependency, and invariants would be checked by convention only.
 - **Use `torch.fx.Graph` as the IR.** It is PyTorch-specific and cannot represent traces fx
   fails on (see ADR-0003).
+- **Find the loops in the model's source code.** It would have to follow every call into other
+  functions and libraries, and a loop in the code does not say that its passes do the same.
 - **Draw the module tree only (no op-level graph).** This loses functional operations such
   as `x + y` (residuals), `torch.cat` and `split` (ConvLSTM gates), which carry the essential
   structure of most target models.

@@ -7,7 +7,7 @@ from itertools import pairwise, product
 
 import pytest
 from ir_fixtures import ALL, convlstm, residual_cnn, transformer
-from layout_checks import check_scene, inside, routes
+from layout_checks import check_patches, check_scene, inside, routes
 
 from tensorgami.ir import GraphBuilder, Node, RepeatKind, invocation_id
 from tensorgami.layout import Direction, Labeler, LayeredLayout, LayoutOptions, layout
@@ -215,7 +215,28 @@ def test_folded_recurrence_draws_state_loops_and_badges(theme):
     loops = [e for e in scene.edges if e.kind is EdgeKind.STATE and e.delay]
     assert len(loops) == 2  # h and c (the legend's sample state arrow has no delay marker)
     (frame,) = [g for g in scene.groups if g.id == "cell"]
-    assert frame.badge == "×3" and frame.title == ""
+    assert frame.badge == "×3 steps" and frame.title == ""
+
+
+def test_what_is_narrower_than_the_badge_of_its_frame_stands_in_the_middle(origami):
+    graph = simplify(convlstm(steps=3), 2)
+    scene = layout(graph, origami)
+    (frame,) = [g for g in scene.groups if g.id == "cell"]
+    (cell,) = [n for n in scene.nodes if n.id == graph.members("cell")[0].id]
+    assert cell.box.w + 2 * LayoutOptions().group_padding < frame.box.w
+    assert cell.box.cx == pytest.approx(frame.box.cx)
+
+
+def test_what_is_narrower_than_the_title_of_its_frame_starts_below_it(origami):
+    b = GraphBuilder()
+    block = b.group("block", "SqueezeAndExcitationBlock")
+    pair = [b.node("Linear", category=C.LINEAR, group=block, outputs=[(1, 8)]) for _ in range(2)]
+    b.chain([b.input((1, 8)), *pair])
+    b.output(pair[-1])
+    scene = layout(b.build(), origami)
+    (frame,), boxes = scene.groups, [n.box for n in scene.nodes if n.id in pair]
+    assert min(box.x for box in boxes) - frame.box.x == LayoutOptions().group_padding
+    assert frame.box.right - max(box.right for box in boxes) > LayoutOptions().group_padding
 
 
 def test_frames_titles_and_layer_badges(theme):
@@ -878,6 +899,24 @@ def test_the_gap_widens_for_its_tracks(theme):
         return boxes[columns[1][0]].x - boxes[columns[0][0]].right
 
     assert gap(2) < gap(6) < gap(9)
+
+
+def test_a_shape_has_room_before_the_wires_that_cross_its_own(theme):
+    """Those of the input and the layer share one track, which runs across the straight wire
+    between the two merges."""
+    b = GraphBuilder()
+    x = b.input((1, 8, 8, 8))
+    layer = b.node("Linear", category=C.LINEAR, outputs=[(1, 64, 8, 8)])
+    first, second = (b.node("cat", category=C.MERGE, outputs=[(1, 64 * k)]) for k in (1, 2))
+    for source, target in ((x, layer), *product((x, layer), (first, second)), (first, second)):
+        b.edge(source, target)
+    b.output(second)
+    graph = b.build()
+    scene = layout(graph, theme, dataclasses.replace(NO_WRAP, direction="TB"))
+    check_scene(scene, graph, theme)
+    check_patches(scene, theme)
+    (shape,) = [e for e in scene.edges if e.source == first]
+    assert shape.label == "64" and shape.label_at is not None
 
 
 @pytest.mark.parametrize("direction", list(Direction))

@@ -78,6 +78,11 @@ class Surroundings:
         a, c = Point(box.x, box.y), Point(box.right, box.bottom)
         self.add_wire((a, Point(c.x, a.y), c, Point(a.x, c.y), a), FRAME)
 
+    def add_cards(self, box: Box, out: float) -> None:
+        """The edge of the last card behind a frame, ``out`` px to the right and below."""
+        a, c = Point(box.x + out, box.bottom + out), Point(box.right + out, box.y + out)
+        self.add_wire((a, Point(c.x, a.y), c), FRAME)
+
     @staticmethod
     def _cells_of(box: Box) -> Iterator[tuple[int, int]]:
         for i in range(int(box.x // CELL), int(box.right // CELL) + 1):
@@ -183,27 +188,29 @@ class LabelStyle:
         return Point(a.x + 6 + width / 2, (a.y + b.y) / 2), False
 
     def others(self, label: Label, around: Surroundings) -> Iterator[tuple[float, Point]]:
-        """All other places along a wire, each with a cost: the lower, the closer to the usual."""
+        """All other places along a wire, each with a cost: the lower, the closer to the usual. On
+        a stretch hardly longer than the label, only its middle."""
         level_half = self.size / 2 if self.upright else label.width / 2  # half its extent along x
         upright_half = label.width / 2 if self.upright else self.size / 2  # and along y
         for k, stretch in enumerate(stretches(label.path)):
             level, line, *_ = stretch
-            half = (level_half if level else upright_half) + CLEAR
+            half = level_half if level else upright_half
             across = (
                 4 + (upright_half if level else level_half) + (0 if level or self.upright else 2)
             )
             usual, other = (-across, across) if level else (across, -across)
             cost = 0.5 * k + (0.0 if level == self.lr else 0.5)
             for start, end in around.parts(stretch, label.tensor):
-                low, high = start + half, end - half
-                if high < low:
+                if end - start < 2 * half:
                     continue
-                count = min(int((high - low) / (2 * half)), MOST) + 1
-                middle = (low + high) / 2
+                middle = (start + end) / 2
+                clear = min(CLEAR, middle - start - half)
+                low, high = start + half + clear, end - half - clear
+                count = min(int((high - low) / (2 * (half + CLEAR))), MOST) + 1
                 along = [middle, *(low + i * (high - low) / count for i in range(count + 1))]
                 for off, extra in ((usual, 0.0), (other, 0.25)):
                     for at in along:
-                        far = 0.3 * abs(at - middle) / max(high - low, 1.0)
+                        far = 0.3 * abs(at - middle) / max(high - low, 1.0) + 1 - clear / CLEAR
                         spot = Point(at, line + off) if level else Point(line + off, at)
                         yield cost + extra + far, spot
 

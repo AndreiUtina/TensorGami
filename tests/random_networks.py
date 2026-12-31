@@ -96,6 +96,110 @@ def encoder_decoder(seed: int) -> Graph:
     return b.build()
 
 
+def looping_network(seed: int, *, regular: bool = True) -> tuple[Graph, RepeatKind, int, int]:
+    """Random layers that run several times with no module around them all, though maybe around
+    some: side by side, one after another with weights of their own, or the same ones again. If
+    not ``regular``, something about the loop is odd, so that ×N may not tell all of it.
+    Returns the kind of loop, the number of passes and the boxes of each, too."""
+    rng = random.Random(seed)
+    oddities = "reads", "back", "feeds", "starts", "collects", "adds", "last", "inside"
+    odd = "" if regular else rng.choice(oddities)
+    kind, n = rng.choice(list(RepeatKind)), rng.choice((2, 3, 5))
+    size, outside = rng.choice((1, 3, 5, 8)), rng.choice((1, 2))
+    handed = 0 if kind is RepeatKind.PARALLEL else rng.choice((1, 1, 2))  # from pass to pass
+    b = GraphBuilder(f"loop-{seed}", root_type="Net")
+    kinds = (
+        ("Linear", C.LINEAR, 1),
+        ("Conv2d", C.CONV, 1),
+        ("LayerNorm", C.NORM, 1),
+        ("relu", C.ACTIVATION, 1),
+        ("add", C.MERGE, 2),
+        ("mul", C.MERGE, 2),
+    )
+    base = handed + outside  # what a pass may read before its own first layer
+    plan = [("Linear", C.LINEAR, [0])]  # a pass: (operation, category, its inputs)
+    for i in range(base + 1, base + size):
+        op, category, inputs = rng.choice(kinds)
+        plan.append((op, category, [i - 1, *rng.sample(range(i - 1), inputs - 1)]))
+    for i in range(1, handed):  # all that is handed on is read
+        plan.append(("add", C.MERGE, [base + len(plan) - 1, i]))
+    kept = [base + len(plan) - 1, base + rng.randrange(len(plan))][:handed]
+    first, length = rng.randrange(len(plan)), rng.choice((0, 0, 1, 2, 4))  # those in a module
+    within = range(first, first + length)
+    widths = [32 if base + i in kept else rng.choice((16, 32, 32, 64)) for i in range(len(plan))]
+
+    def layer(op: str, category: C, *sources: str, width: int = 32, **options) -> str:
+        node = b.node(op, category=category, outputs=[(1, width)], **options)
+        for source in sources:
+            b.edge(source, node)
+        return node
+
+    inputs = [b.input((1, 32), label=f"x{k}") for k in range(outside)]
+    start = layer("Linear", C.LINEAR, inputs[0], module="start")
+    begin = rng.choice((start, start, inputs[0]))  # this one the passes may read as well
+    last = [begin, begin if odd == "starts" else inputs[-1]][:handed]  # for the first pass
+    other = rng.randrange(n), rng.randrange(len(plan))  # the layer that does something else
+    results, so_far = [], start
+    for k in range(n):
+        own, call = (0, k) if kind is RepeatKind.TIME else (k, 0)  # the same weights again?
+        inner = ROOT
+        if within:
+            path = f"parts.{own}"
+            inner = b.group(invocation_id(path, call), "Part", module=path, call_index=call)
+        made = [*last, *inputs]
+        for i, (op, category, sources) in enumerate(plan):
+            if odd == "reads" and other == (k, i):
+                sources = [rng.randrange(base + i), *sources[1:]]
+            node = layer(
+                op,
+                category,
+                *(made[source] for source in sources),
+                width=widths[i],
+                group=inner if i in within else ROOT,
+                module=f"layers{i}.{own}" if op[0].isupper() else "",
+                call_index=call,
+            )
+            made.append(node)
+        if k == 0:
+            early = made[base]
+        elif odd == "back":  # each reads the first pass, not only the one before
+            b.edge(early, made[-1])
+        last = [made[i] for i in kept]
+        results.append(made[-1])
+        if odd == "inside":  # each pass adds something to a sum, which goes on after the loop
+            so_far = layer("add", C.MERGE, so_far, made[base])
+        if k == other[0]:
+            watched = made[base + other[1]]
+    if odd == "feeds":  # one pass feeds something that the others do not
+        b.output(layer("Linear", C.LINEAR, watched, module="extra"), label="extra")
+    if odd == "adds":  # a sum of all results, and of something else before each
+        total = results[0]
+        for result in results[1:]:
+            total = layer("add", C.MERGE, layer("add", C.MERGE, total, inputs[0]), result)
+        b.output(total)
+    elif odd == "last":  # all that one layer makes, but of another one only the last
+        b.output(layer("cat", C.MERGE, *results, made[rng.randrange(base, len(made))]))
+    elif odd == "inside":
+        for result in results:
+            so_far = layer("add", C.MERGE, so_far, result)
+        b.output(so_far)
+    elif (kind is RepeatKind.PARALLEL or odd == "collects") and rng.random() < 0.5:
+        b.output(layer("cat", C.MERGE, *results))
+    elif kind is RepeatKind.PARALLEL or odd == "collects":  # one by one, maybe onto something
+        onto = rng.choice(("nothing", "a layer", "a sum"))
+        if onto != "nothing":
+            results.insert(0, layer("add", C.MERGE, start, inputs[0]) if onto == "a sum" else start)
+        total = results[0]
+        for result in results[1:]:
+            total = layer("add", C.MERGE, total, result)
+        if rng.random() < 0.5:
+            total = layer("add", C.MERGE, total, layer("Linear", C.LINEAR, start, module="end"))
+        b.output(total)
+    else:
+        b.output(last[0])
+    return b.build(), kind, n, sum(op != "relu" for op, *_ in plan)
+
+
 def recurrent_network(seed: int) -> Graph:
     """A cell of random operations with one to three states, called once per time step."""
     rng = random.Random(seed)

@@ -6,6 +6,7 @@ import pytest
 from ir_fixtures import ALL, convlstm, residual_cnn, transformer, vae
 
 from tensorgami.ir import (
+    LOOP,
     ROOT,
     Edge,
     Graph,
@@ -70,6 +71,20 @@ def test_group_queries_on_unrolled_recurrence():
     assert g.ancestors("cell#2") == (g.root,)
     (rep,) = g.repeats
     assert rep.kind is RepeatKind.TIME and rep.count == 3
+
+
+def test_the_frame_of_a_loop_is_no_level_of_the_modules():
+    b = GraphBuilder()
+    x = b.input((1, 4))
+    outer = b.group("outer", "Block")
+    loop = b.group("loop:n1", LOOP, parent=outer, module="")
+    inner = b.group("outer.inner", "Block", parent=loop)
+    n = b.node("relu", group=inner, outputs=[(1, 4)])
+    b.edge(x, n)
+    b.output(n)
+    g = b.build()
+    assert [g.depth(i) for i in (outer, loop, inner)] == [1, 2, 2]
+    assert [a.id for a in g.ancestors(inner)] == [loop, outer, ROOT]
 
 
 def test_state_flows_from_one_step_to_the_next():
