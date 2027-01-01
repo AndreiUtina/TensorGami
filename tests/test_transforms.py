@@ -30,7 +30,7 @@ from tensorgami.transforms import (
     simplify,
 )
 from tensorgami.transforms.annotate import compose
-from tensorgami.transforms.base import normalize_edges
+from tensorgami.transforms.base import normalize_edges, ways
 from tensorgami.vocabulary import EdgeKind
 from tensorgami.vocabulary import OpCategory as C
 
@@ -77,7 +77,7 @@ def test_a_tensor_read_in_two_ways_is_one_wire():
     """``x @ x.T``: the wire remembers both ways, so that no copy that reads only one is equal."""
     turned = (("t",),)
     (edge,) = normalize_edges([Edge("x", "matmul"), Edge("x", "matmul", through=turned)])
-    assert edge.through == turned
+    assert ways(edge) == [(), turned]
     (edge,) = normalize_edges([Edge("x", "add"), Edge("x", "add")])
     assert edge.through == ()
 
@@ -322,6 +322,17 @@ def test_what_a_wire_passes_on_its_way_is_not_forgotten():
     g = FoldIntoPrevious().apply(RemoveLayoutOps().apply(b.build()))
     (edge,) = [e for e in g.edges if g.node(e.target).op == "relu"]
     assert edge.through == (("transpose", ("args", (1, 2))),)
+
+
+@pytest.mark.parametrize(("shape", "kept"), [((1, 9, 9), False), ((9, 8), True)])
+def test_a_part_of_a_constant_does_not_go_by_its_name(shape, kept):
+    """An index that PyTorch does not report (``recovered``) is told by the sizes."""
+    b = GraphBuilder()
+    eye = b.node("eye", category=C.TENSOR, outputs=[(9, 9)])
+    part = b.node("getitem", category=C.RESHAPE, params={"recovered": True}, outputs=[shape])
+    b.edge(eye, part)
+    b.output(part)
+    assert bool(by_op(RemoveLayoutOps().apply(b.build()), "getitem")) is kept
 
 
 def test_a_running_total_starts_at_its_first_term():
@@ -652,7 +663,7 @@ def test_a_table_of_each_copy_keeps_the_name_they_share():
     g = simplify(b.build(), Level.LAYERS)
     assert counts(g) == {"blocks.0": 2}
     (table,) = [n for n in g.nodes if n.category is C.TENSOR]
-    assert table.label == "pos" and "weights" not in table.params  # not "blocks.0.pos"
+    assert table.label == "pos" and table.params["weights"] == ("blocks.pos",)  # not "blocks.0.pos"
 
 
 def test_a_cell_keeps_its_name_when_its_last_step_does_less():

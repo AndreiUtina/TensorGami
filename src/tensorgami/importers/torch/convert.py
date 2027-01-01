@@ -12,6 +12,7 @@ Data flow is recovered from tensor identity. Two PyTorch-specific gaps are close
 
 from __future__ import annotations
 
+import numbers
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -23,6 +24,7 @@ from tensorgami.activations import Activation
 from tensorgami.importers.torch.capture import activation
 from tensorgami.importers.torch.catalog import (
     FUSED,
+    LOOKUPS,
     SHAPE_ONLY,
     function_category,
     guess_group_category,
@@ -31,8 +33,9 @@ from tensorgami.importers.torch.catalog import (
 )
 from tensorgami.importers.torch.overrides import Overrides
 from tensorgami.importers.torch.recorder import OpRecord, Recorder
-from tensorgami.ir import Graph, GraphBuilder, ParamValue, Shape
+from tensorgami.ir import Graph, GraphBuilder, NumberType, ParamValue, Shape
 from tensorgami.ir.activations import ActivationStore
+from tensorgami.ir.formula import JOINED, OPERANDS, WEIGHT
 from tensorgami.vocabulary import EdgeKind, OpCategory
 
 Port = tuple[str, int]  # (node id, output index)
@@ -50,9 +53,19 @@ def shape_of(t: torch.Tensor) -> Shape:
     return tuple(int(d) for d in t.shape)
 
 
+def type_of(t: torch.Tensor) -> NumberType:
+    if t.dtype is torch.bool:
+        return NumberType.BOOL
+    if t.is_complex():
+        return NumberType.COMPLEX
+    return NumberType.FLOAT if t.is_floating_point() or t.is_quantized else NumberType.INT
+
+
 def to_param(value: Any) -> ParamValue:
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
+    if isinstance(value, numbers.Real):
+        return int(value) if isinstance(value, numbers.Integral) else float(value)
     if isinstance(value, (tuple, list, torch.Size)):
         return tuple(to_param(v) for v in value)
     if isinstance(value, slice):  # as in code: x[:, 4:] → (":", "4:")
@@ -95,7 +108,7 @@ class GraphConverter:
                 category=override.category or guess_group_category(g.type_name),
             )
         for label, tensor in inputs:
-            node = self._b.input(shape_of(tensor), label=label)
+            node = self._b.input(shape_of(tensor), label=label, type_=type_of(tensor))
             self._summarize(node, tensor, image=True)
             self._produce(tensor, (node, 0))
         for record in recorder.ops:
@@ -128,6 +141,7 @@ class GraphConverter:
             call_index=rec.call_index,
             params=params,
             outputs=[shape_of(t) for t in rec.outputs],
+            types=[type_of(t) for t in rec.outputs],
             module=rec.module,
         )
         if self._capture and rec.summary is not None:
@@ -153,11 +167,18 @@ class GraphConverter:
             }
             return category, override.label or "", params
         category, known = function_category(rec.op, tensor_inputs)
+        if rec.op in LOOKUPS and tensor_inputs and rec.tensors[0]:
+            category = OpCategory.EMBEDDING
         if not known:
             self._report.unclassified[rec.op] += 1
         params: dict[str, ParamValue] = {k: to_param(v) for k, v in rec.scalars.items()}
         if rec.weights:
             params["weights"] = rec.weights
+        if rec.buffers:
+            params["buffers"] = rec.buffers
+        if rec.op in JOINED or (rec.op in ("max", "min") and len(rec.tensors) == 2):
+            # any number of tensors, some of them weights: what comes first?
+            params[OPERANDS] = tuple((WEIGHT, name) if name else None for name in rec.tensors)
         return category, "", params
 
     # ------------------------------------------------------------------ data flow
@@ -165,7 +186,7 @@ class GraphConverter:
     def _produce(self, tensor: torch.Tensor, port: Port) -> None:
         self._keep.append(tensor)
         self._producer[id(tensor)] = port
-        key = _storage_key(tensor)
+        key = storage_key(tensor)
         if key is not None:
             self._by_storage[key] = port
 
@@ -175,7 +196,7 @@ class GraphConverter:
         port = self._producer.get(id(tensor))
         if port is not None:
             return port
-        key = _storage_key(tensor)
+        key = storage_key(tensor)
         base = self._by_storage.get(key) if key is not None else None
         if base is not None:
             view = self._b.node(
@@ -184,12 +205,17 @@ class GraphConverter:
                 group=group,
                 params={"recovered": True},
                 outputs=[shape_of(tensor)],
+                types=[type_of(tensor)],
             )
             self._b.edge(base[0], view, source_port=base[1])
             self._report.recovered_views += 1
         else:
             view = self._b.node(
-                "constant", category=OpCategory.TENSOR, group=group, outputs=[shape_of(tensor)]
+                "constant",
+                category=OpCategory.TENSOR,
+                group=group,
+                outputs=[shape_of(tensor)],
+                types=[type_of(tensor)],
             )
             self._report.constants += 1
         self._summarize(view, tensor)
@@ -203,7 +229,7 @@ class GraphConverter:
                 self.activations[node] = summary
 
 
-def _storage_key(tensor: torch.Tensor) -> int | None:
+def storage_key(tensor: torch.Tensor) -> int | None:
     """Identity of the memory a tensor views; None for meta/sparse tensors."""
     try:
         ptr = tensor.untyped_storage().data_ptr()

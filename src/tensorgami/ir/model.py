@@ -40,6 +40,16 @@ class RepeatKind(StrEnum):
     PARALLEL = "parallel"  # side by side, their results joined (experts, attention heads)
 
 
+class NumberType(StrEnum):
+    """What the numbers in a tensor are; how many bits each has does not matter here. Each type can
+    write all that the ones before it can."""
+
+    BOOL = "bool"  # a mask
+    INT = "int"  # token ids, an index, a count
+    FLOAT = "float"
+    COMPLEX = "complex"
+
+
 def _frozen(mapping: Mapping[str, object] | None) -> Mapping[str, object]:
     return MappingProxyType(dict(mapping or {}))
 
@@ -63,10 +73,12 @@ class Node:
     output_shapes: tuple[Shape, ...] = ()
     module: str = ""
     count: int = 1  # > 1: stands for N identical invocations (folded time steps)
+    output_types: tuple[NumberType, ...] = ()  # one per output, if not all are FLOAT
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "params", _frozen(self.params))
         object.__setattr__(self, "output_shapes", tuple(tuple(s) for s in self.output_shapes))
+        object.__setattr__(self, "output_types", tuple(NumberType(t) for t in self.output_types))
 
     def __hash__(self) -> int:  # params is a read-only mapping, so hash the identity fields
         return hash((self.id, self.op, self.group, self.module))
@@ -74,6 +86,9 @@ class Node:
     @property
     def display_label(self) -> str:
         return self.label or self.op
+
+    def type_of(self, port: int) -> NumberType:
+        return self.output_types[port] if port < len(self.output_types) else NumberType.FLOAT
 
     @property
     def is_input(self) -> bool:
@@ -150,6 +165,9 @@ U_LEVEL, U_SIDE = "u_level", "u_side"
 # The volume view: a node with params[VOLUME] = (C, H, W) is drawn as a tensor volume, one with
 # (F,) as a flat vector (a thin bar).
 VOLUME = "volume"
+
+# Several operations drawn as one box of arithmetic: its params[RUN] are their ids, in order.
+RUN = "run"
 
 # The cell view: a group of type LSTM_CELL is drawn as the classic LSTM figure; its nodes
 # carry their part in params[CELL_ROLE] ("f", "i", "g", "o", "mul_f", "add_c", "c_prev", …).

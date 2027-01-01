@@ -10,6 +10,7 @@ from ir_fixtures import ALL, convlstm, residual_cnn, transformer
 from layout_checks import check_patches, check_scene, inside, routes
 
 from tensorgami.ir import GraphBuilder, Node, RepeatKind, invocation_id
+from tensorgami.ir.formula import FORMULA, INPUT, X
 from tensorgami.layout import Direction, Labeler, LayeredLayout, LayoutOptions, layout
 from tensorgami.render import render_svg
 from tensorgami.scene import Box, Side
@@ -19,6 +20,7 @@ from tensorgami.vocabulary import EdgeKind
 from tensorgami.vocabulary import OpCategory as C
 
 NO_WRAP = LayoutOptions(wrap_width=None, wrap_height=None)
+SCALED = "add", X, ("mul", (INPUT, 1), 0.1)
 
 
 # --------------------------------------------------------------------------- labels
@@ -129,6 +131,29 @@ NO_WRAP = LayoutOptions(wrap_width=None, wrap_height=None)
         ),
         (Node("n", "BatchNorm2d", C.NORM, params={"folded": ("ReLU",)}), "BatchNorm", "ReLU"),
         (Node("n", "fft_rfft", C.OTHER), "fft_rfft", ""),
+        (Node("n", "index_add_", C.OTHER), "index_add", ""),
+        # arithmetic says what it computes, and what follows a layer is told in the same way
+        (Node("n", "rsub", C.OTHER, params={"args": (1,)}), "1 − x", ""),
+        (
+            Node("n", "arithmetic", C.NORM, params={FORMULA: ("div", X, ("norm", X))}),
+            "x / norm(x)",
+            "",
+        ),
+        (
+            Node("n", "add", C.MERGE, params={FORMULA: SCALED, "folded": ("relu",)}),
+            "+",
+            "x + 0.1·y, ReLU",
+        ),
+        (
+            Node(
+                "n",
+                "Linear",
+                C.LINEAR,
+                params={"in_features": 8, "out_features": 2, "folded": (("mul", X, 0.5), "tanh")},
+            ),
+            "Linear",
+            "8→2, × 0.5, tanh",
+        ),
         # a label from overrides names the box; the computed detail stays
         (
             Node(
@@ -917,6 +942,29 @@ def test_a_shape_has_room_before_the_wires_that_cross_its_own(theme):
     check_patches(scene, theme)
     (shape,) = [e for e in scene.edges if e.source == first]
     assert shape.label == "64" and shape.label_at is not None
+
+
+@pytest.mark.parametrize("n", [2, 3, 4])
+@pytest.mark.parametrize("direction", list(Direction))
+def test_no_wire_runs_through_the_note_beside_a_circle(theme, direction, n):
+    """Steps that each start from the input again: their skips pass the notes of the others."""
+    b = GraphBuilder("Net")
+    x = last = b.input((1, 8))
+    for _ in range(n):
+        layer = b.node("Linear", category=C.LINEAR, outputs=[(1, 8)])
+        params = {FORMULA: SCALED, "folded": ("tanh",)}
+        add = b.node("add", category=C.MERGE, outputs=[(1, 8)], params=params)
+        for source, target in ((last, layer), (x, add), (layer, add)):
+            b.edge(source, target)
+        last = add
+    b.output(last)
+    graph = b.build()
+    for wrap in (None, 500, 900):
+        options = LayoutOptions(direction=direction, wrap_width=wrap, wrap_height=wrap)
+        scene = layout(graph, theme, options)
+        notes = [node.detail for node in scene.nodes if node.circle and node.detail]
+        assert notes == ["x + 0.1·y, tanh"] * n
+        check_scene(scene, graph, theme)
 
 
 @pytest.mark.parametrize("direction", list(Direction))

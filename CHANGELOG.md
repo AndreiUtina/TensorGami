@@ -23,9 +23,22 @@ versions).
 - Experts that each get some of the tokens fold as well. How many they get depends on the input, so
   the shapes say `?` for that size.
 - The dilation of a convolution in its label: `64, d2`, like `s2` for a stride of 2.
+- Arithmetic as formulas. What `forward` computes between the layers is one box that says so,
+  `x / √mean(x²)` or `sum(x·y)`, instead of a box for each operation. One step after a layer is a part
+  of the layer's box: `8→8, × scale`. Of a run too long to write, the box says how many operations it
+  has, and which functions.
+- A note beside a merge symbol that does not say it all: `y − x`, `x + 0.1·y`.
+- Outputs inside data classes, probability distributions and other objects have their boxes, named
+  after the fields, and so have the inputs in them. Those of a named tuple go by its fields, too.
 
 ### Changed
 
+- Masks, indices and constants take no boxes: a wire leads from what a mask is made of to where it is
+  used. Neither does what changes nothing, such as `x.type_as(y)` or `x.cpu()`. (`level="operators"`
+  still shows all of them.)
+- A module of your own with no layer inside, such as an `RMSNorm` or a rotary embedding, is one box
+  with its name.
+- Sines and cosines count as activations.
 - Rows (top → bottom: columns) can end anywhere. A skip connection that runs along the whole
   network used to turn wrapping off, so a large network could be 25,000 px wide; now the tensors
   in flight go on side by side into the next row. A residual block still stays whole if it fits in
@@ -63,6 +76,15 @@ versions).
 
 ### Fixed
 
+- `1 − x` was labelled `− 1`, as `x − 1` is, and `2 ** x` like `x ** 2`.
+- Three operations were not drawn at all: a lookup in a table of the model (`self.table[ids]`), a
+  conversion that rounds (`x.to(torch.int)`), and an activation after a crop.
+- Every other entry, `x[:, :, ::2]`, was called a crop.
+- `x.expand_as(y)` had a wire from `y`, of which it only takes the shape.
+- With the current PyTorch, a model that uses a probability distribution got a warning about an
+  unknown operation, `_is_all_true`, which only checks the numbers.
+- In PNG and PDF figures, a symbol that the font does not have came out as `¤` in a label with an
+  index, and indices and exponents were italic.
 - A loop in which other layers take part between the steps of an `nn.GRUCell` or `nn.LSTMCell`
   stopped with an error ("data-flow cycle").
 - A stack whose layers all add what the first one reads (`h = layer(h) + x`, as in GCNII) looked like

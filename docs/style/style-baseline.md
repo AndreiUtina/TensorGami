@@ -121,6 +121,17 @@ width changes, `p = 0.5` for probabilities, `s2`, `d2` and `g32` for
 a stride of 2, a dilation of 2 and 32 groups (left out when 1), and the activation after a
 comma ("64, s2, ReLU").
 
+Arithmetic is written as in a paper:
+
+- `x / √mean(x²)`, `0.5·x + 1`, `max(x, 0)`; `x ‖ y` joins two tensors, and x₁, x₂ are parts of one.
+- x, y, z, … are the tensors that come in, the oldest first. In `x + 0.1·y` the scaled one is the
+  newer, the branch.
+- A weight has its own name (`scale`); `c` is a constant without one.
+- One step after a layer is a part of the layer's detail: `8→8, × scale`.
+- A merge symbol has a note beside it only where it does not say it all: `y − x`, `x + 0.1·y`.
+- A formula has at most 32 characters. A longer one gives way to the number of operations and the
+  functions in them: "8 operations", `sum, sqrt`.
+
 ## 6. Layout
 
 - **Grid:** 8 px. Node heights are 32–36 px for one line and 44–48 px with a detail line.
@@ -150,8 +161,8 @@ comma ("64, s2, ReLU").
 |---|---|---|
 | L0 system | input → model → output | "image → ResNet-18 → class scores" |
 | L1 stages | major blocks with `×N` | stem, stage 1–4, head; encoder / z / decoder |
-| **L2 layers** (default) | every layer, activations folded | Conv → BN → ReLU → … ⊕ |
-| L3 operators | framework operators and parameters | conv2d, sub, div, mul, add |
+| **L2 layers** (default) | every layer, activations folded; arithmetic as formulas; no masks, indices or constants | Conv → BN → ReLU → … ⊕ |
+| L3 operators | everything the framework ran | conv2d, sub, div, mul, add |
 | L4 cell internals | gates and point-wise ops, with equations | LSTM / GRU cell |
 
 Between L1 and L2, a large network can close its modules at any depth (`level="depth 3"`).

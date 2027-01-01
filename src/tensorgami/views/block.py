@@ -88,7 +88,8 @@ class VolumeView:
         self, graph: Graph, theme: Theme, *, level: Level | Depth, options: LayoutOptions
     ) -> tuple[Graph, Scene]:
         layer_parts = (OpCategory.ACTIVATION, OpCategory.REGULARIZATION, OpCategory.NORM)
-        fold = FoldIntoPrevious(layer_parts, across=layer_parts)  # a volume is a layer's output
+        # a volume is a layer's output
+        fold = FoldIntoPrevious(layer_parts, across=layer_parts, joined=True)
         shown = Pipeline([pipeline_for(level), fold, MarkVolumes()]).apply(graph)
         options = dataclasses.replace(
             options, direction=Direction.LEFT_RIGHT, shapes_on_edges=False

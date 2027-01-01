@@ -139,6 +139,7 @@ class Node:
     depth: float = 0.0
     text: TextLayout | None = None
     note_side: Side | None = None  # a merge circle's detail: the side no wire uses
+    circle: float | None = None  # how wide it is, if its box has room for a note as well
     copies: int = 1
 
 

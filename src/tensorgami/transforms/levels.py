@@ -7,7 +7,13 @@ from dataclasses import dataclass
 from enum import IntEnum
 
 from tensorgami.ir import LOOP, MODELS, Graph, RepeatKind
+from tensorgami.transforms.arithmetic import JoinArithmetic, WriteFormulas
 from tensorgami.transforms.base import Pipeline
+from tensorgami.transforms.bookkeeping import (
+    CloseCustomLayers,
+    RemoveComputedConstants,
+    RemoveIndexArithmetic,
+)
 from tensorgami.transforms.cleanup import (
     FoldIntoPrevious,
     JoinIndexedSums,
@@ -26,7 +32,7 @@ from tensorgami.transforms.repeats import DetectLayerRepeats, FoldRepeats
 class Level(IntEnum):
     SYSTEM = 0  # input → model → output
     STAGES = 1  # the model's direct sub-modules
-    LAYERS = 2  # every layer; activations folded, repeats ×N, cells as one box (default)
+    LAYERS = 2  # every layer; activations folded, arithmetic as formulas, repeats ×N (default)
     OPERATORS = 3  # everything the trace recorded
     CELLS = 4  # operators (a cell's gates are drawn by view="cell")
 
@@ -95,28 +101,41 @@ def pipeline_for(
         return Pipeline([CollapseToSystem()])
     detect = [DetectRecurrence(), DetectLayerRepeats()]
     if level in (Level.OPERATORS, Level.CELLS):
-        return Pipeline(detect)
+        return Pipeline([*detect, WriteFormulas()])
+    tidy = [
+        RemoveZeroSums(),
+        RemoveDeadEnds(),
+        CloseCustomLayers(),
+        RemoveComputedConstants(),
+        RemoveIndexArithmetic(),
+        FoldIntoPrevious(),
+        CollapseCells(),
+        PruneEmptyGroups(),
+    ]
     depth = None if level is Level.LAYERS else getattr(level, "modules", 1)
-    loops = FoldLoops(depth, layers=fold_layers, time=fold_time, closed=CollapseCells().categories)
+    loops = FoldLoops(
+        depth,
+        layers=fold_layers,
+        time=fold_time,
+        closed=CollapseCells().categories,
+        then=Pipeline([*tidy, JoinArithmetic()]),
+    )
     tidy = [
         JoinIndexedSums(),
         RemoveLayoutOps(),
         RemoveConstants(),
         *([loops] if fold_layers or fold_time else []),
-        RemoveZeroSums(),
-        RemoveDeadEnds(),
-        FoldIntoPrevious(),
-        CollapseCells(),
-        PruneEmptyGroups(),
+        *tidy,
     ]
     layers = [RepeatKind.LAYERS] if fold_layers else []
     time = [RepeatKind.TIME] if fold_time else []
     if level is Level.LAYERS:
-        return Pipeline(detect + tidy + ([FoldRepeats(layers + time)] if layers + time else []))
+        fold = [FoldRepeats(layers + time)] if layers + time else []
+        return Pipeline([*detect, *tidy, *fold, JoinArithmetic()])
     # a stage says how many layers it holds: count them before its equal layers fold into one
-    stages = [CollapseGroups(depth), *([FoldRepeats(layers)] if layers else [])]
     once = [FoldRepeats(time)] if time else []
-    return Pipeline(detect + tidy + once + stages + [PruneEmptyGroups()])
+    stages = [CollapseGroups(depth), *([FoldRepeats(layers)] if layers else [])]
+    return Pipeline([*detect, *tidy, *once, *stages, PruneEmptyGroups(), JoinArithmetic()])
 
 
 def simplify(

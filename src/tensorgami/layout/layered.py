@@ -71,6 +71,7 @@ from tensorgami.style import Shape, TextLayout, TextRole, Theme
 from tensorgami.vocabulary import CONTAINERS, EdgeKind, OpCategory
 
 GRID = 8.0
+CIRCLE = 24.0  # how wide a merge circle is
 DUMMY_CROSS = 6.0
 PORT_GAP = 20.0
 TURN = 14.0  # beside a row: from its last box to the first wire that turns into the next one
@@ -362,11 +363,11 @@ class _Run:
             return self._volume_size(node, text)
         if shape is Shape.CIRCLE:  # a note (e.g. a folded ReLU) sits above the circle, or
             if not text.detail:  # beside it in a top → bottom flow, where wires come from above
-                return 24.0, 24.0
-            if self.lr:
-                return 24.0, 48.0
+                return CIRCLE, CIRCLE
             note = self.measurer.width(text.detail, self.theme.font(TextRole.DETAIL))
-            return _ceil(24 + 2 * (note + 6)), 24.0
+            if self.lr:  # it may reach over the arrows, but not to the lines that turn there
+                return max(CIRCLE, _ceil(note - 16)), 2 * CIRCLE
+            return _ceil(CIRCLE + 2 * (note + 6)), CIRCLE
         boxes, arrangement = self.boxes, self.text_of(node_id)
         label_w = self.measurer.width(text.label, self.theme.node_font(node.category))
         detail_w = (
@@ -663,6 +664,7 @@ class _Run:
                     text.detail,
                     text=self.text_of(node.id),
                     copies=self.piles.get(node.id, 1),
+                    circle=CIRCLE if self._shape(node.id) is Shape.CIRCLE else None,
                 )
             )
 
@@ -725,8 +727,8 @@ class _Run:
         return scene
 
     def _place_notes(self, nodes: list[Node], edges: list[Edge]) -> list[Node]:
-        """A merge circle's note goes on a side no wire uses: above or below a tall box,
-        right or left of a wide one (the layout sized the box for one of the two)."""
+        """A merge circle's note goes on a side no wire uses: above or below in a figure that
+        reads from left to right, else right or left (the layout sized the box for that)."""
         used: dict[str, set[Side]] = defaultdict(set)
         for e in edges:
             if isinstance(e.source, str) and e.exit:
@@ -735,9 +737,8 @@ class _Run:
                 used[e.target].add(e.entry)
         placed = []
         for n in nodes:
-            circle = self.theme.node_style(n.category).shape is Shape.CIRCLE
-            if circle and n.detail and n.box.w != n.box.h:
-                options = (Side.RIGHT, Side.LEFT) if n.box.w > n.box.h else (Side.TOP, Side.BOTTOM)
+            if n.circle and n.detail:
+                options = (Side.TOP, Side.BOTTOM) if self.lr else (Side.RIGHT, Side.LEFT)
                 free = [s for s in options if s not in used[n.id]]
                 n = dataclasses.replace(n, note_side=(free or options)[0])
             placed.append(n)

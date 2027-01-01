@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Iterator, Sequence
+from collections.abc import Container, Iterator, Sequence
 from contextlib import contextmanager
 from functools import lru_cache
 
@@ -35,9 +35,8 @@ _GENERIC = {"sans-serif": "DejaVu Sans", "serif": "DejaVu Serif", "monospace": "
 _ANCHOR = {TextAnchor.START: "left", TextAnchor.MIDDLE: "center", TextAnchor.END: "right"}
 _MATH_SPECIAL = str.maketrans({c: "\\" + c for c in "\\{}$%#&_^"})
 
-#: rcParams for every drawing: dash lengths in absolute points (as in SVG), and upright
-#: sub/superscripts.
-RC = {"lines.scale_dashes": False, "mathtext.default": "regular"}
+#: rcParams for every drawing: dash lengths in absolute points (as in SVG)
+RC = {"lines.scale_dashes": False}
 
 
 @lru_cache(maxsize=64)
@@ -98,15 +97,34 @@ def quiet_fonts() -> Iterator[None]:
         logger.setLevel(previous)
 
 
-def to_mathtext(text: str) -> str:
-    """``x_{t-1}`` → ``x$_{t-1}$`` (mathtext sub/superscripts); literal ``$`` is escaped."""
+@lru_cache(maxsize=64)
+def characters(family: str) -> frozenset[str]:
+    """What an installed font can write."""
+    from matplotlib import font_manager
+
+    path = font_manager.findfont(font_manager.FontProperties(family=family))
+    return frozenset(map(chr, font_manager.get_font(path).get_charmap()))
+
+
+def to_mathtext(text: str, known: Container[str] | None = None, bold: bool = False) -> str:
+    r"""``x_{t-1}`` → ``x$_{\mathregular{t-1}}$``: sub- and superscripts, in the font of the text.
+    A literal ``$`` is escaped.
+
+    A text with one of these has a single font, no fallbacks. What this cannot write (it can write
+    the ``known`` characters) is taken from matplotlib's font for mathematics."""
+    runs = parse_markup(text)
+    single = known is not None and any(run.script is not Script.NORMAL for run in runs)
+    math = "mathbf" if bold else "mathrm"
     parts = []
-    for run in parse_markup(text):
+    for run in runs:
         if run.script is Script.NORMAL:
-            parts.append(run.text.replace("$", r"\$"))
+            for char in run.text:
+                missing = single and char not in known
+                parts.append(rf"$\{math}{{{char}}}$" if missing else char.replace("$", r"\$"))
         else:
             mark = "_" if run.script is Script.SUB else "^"
-            parts.append(f"${mark}{{{run.text.translate(_MATH_SPECIAL)}}}$")
+            script = run.text.translate(_MATH_SPECIAL)
+            parts.append(rf"${mark}{{\mathregular{{{script}}}}}$")
     return "".join(parts)
 
 
@@ -204,15 +222,16 @@ class MatplotlibCanvas:
         if not text:
             return
         families = font_families(font.family)
+        weight = font_weight(families[0], font.weight)
         shift = BASELINE_SHIFT * font.size  # the baseline sits below the centre line, rotated
         angle = math.radians(rotation)
         self.ax.text(
             at.x + shift * math.sin(angle),
             at.y + shift * math.cos(angle),
-            to_mathtext(display_text(text, font)),
+            to_mathtext(display_text(text, font), characters(families[0]), weight >= 600),
             fontsize=self._pt(font.size),
             fontfamily=list(families),
-            fontweight=font_weight(families[0], font.weight),
+            fontweight=weight,
             fontstyle="italic" if font.italic else "normal",
             color=font.color.hex,
             ha=_ANCHOR[anchor],

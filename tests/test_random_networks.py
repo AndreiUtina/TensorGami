@@ -8,6 +8,7 @@ from __future__ import annotations
 from itertools import product
 
 import pytest
+from figure_checks import check_figure
 from fold_checks import check_loops
 from layout_checks import check_scene
 from random_networks import any_network, encoder_decoder, looping_network, recurrent_network
@@ -31,8 +32,10 @@ def loops(seed: int) -> Graph:
 )
 def test_random_networks_keep_the_invariants(make, seed):
     """No overlaps, no wire through a box, no two tensors on one line, no endless rows…: in
-    both directions, in level boxes and upright ones, folded as far as each level goes."""
+    both directions, in level boxes and upright ones, folded as far as each level goes. And what
+    is hidden at the layer level is no more than bookkeeping."""
     graph = make(seed)
+    check_figure(graph, simplify(graph, fold_layers=False, fold_time=False))
     for style, direction, level in product(("default", "origami"), Direction, (1, 2, 3)):
         theme = load_theme(style)
         options = LayoutOptions(direction=direction, wrap_width=900, wrap_height=900)

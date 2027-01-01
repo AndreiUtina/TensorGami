@@ -10,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from tensorgami.ir import CAPTION, Edge, Graph, Node, ParamValue, format_shape
+from tensorgami.ir.formula import FORMULA, Formula, X, formula_of, step
 from tensorgami.vocabulary import CONTAINERS, EdgeKind, OpCategory
 
 TIMES = "×"
@@ -122,8 +123,17 @@ def _uniform(value: ParamValue) -> ParamValue:
     return value
 
 
+def _formula(node: Node) -> Formula | None:
+    """What a box of arithmetic computes, if that is known."""
+    if FORMULA in node.params:
+        return node.params[FORMULA]
+    return formula_of(node, [X]) if node.category is OpCategory.OTHER else None
+
+
 def pretty(op: str) -> str:
-    return PRETTY.get(op.rstrip("_"), op)
+    """What an operation is called: in place (``index_add_``) or not makes no difference."""
+    op = op.rstrip("_") or op
+    return PRETTY.get(op, op)
 
 
 class Labeler:
@@ -134,6 +144,7 @@ class Labeler:
             (lambda n: n.category is OpCategory.IO, self._io),
             (lambda n: "collapsed" in n.params, self._collapsed),
             (lambda n: n.category is OpCategory.MERGE, self._merge),
+            (lambda n: _formula(n) is not None, self._formula),
             (lambda n: n.op.startswith("ConvTranspose") or n.op.startswith("Conv"), self._conv),
             (lambda n: n.op in ("Linear", "LazyLinear"), self._linear),
             (
@@ -146,7 +157,7 @@ class Labeler:
             (lambda n: n.op in ("Embedding", "EmbeddingBag"), self._embedding),
             (lambda n: n.op.startswith("Dropout") or n.op == "AlphaDropout", self._dropout),
             (lambda n: n.category is OpCategory.STOCHASTIC, self._noise),
-            (lambda n: n.category is OpCategory.OTHER and n.params.get("args"), self._arithmetic),
+            (lambda n: n.op == "topk" and n.params.get("args"), self._topk),
         ]
 
     # ------------------------------------------------------------------ nodes
@@ -175,7 +186,9 @@ class Labeler:
 
     @staticmethod
     def _folded(node: Node) -> list[str]:
-        return [pretty(name) for name in node.params.get("folded", ())]
+        """What follows a layer in its box: activations by name, arithmetic by its formula."""
+        folded = node.params.get("folded", ())
+        return [pretty(done) if isinstance(done, str) else step(done) for done in folded]
 
     def _io(self, n: Node) -> NodeText:
         return NodeText(n.label or n.op)
@@ -187,7 +200,12 @@ class Labeler:
         return NodeText(n.label or n.op, self._join(self._folded(n)))
 
     def _merge(self, n: Node) -> NodeText:
-        return NodeText(MERGE_SYMBOLS.get(n.op.rstrip("_"), n.op), self._join(self._folded(n)))
+        note = [step(n.params[FORMULA])] if FORMULA in n.params else []
+        symbol = MERGE_SYMBOLS.get(n.op.rstrip("_"), n.op)
+        return NodeText(symbol, self._join([*note, *self._folded(n)]))
+
+    def _formula(self, n: Node) -> NodeText:
+        return NodeText(step(_formula(n)), self._join(self._folded(n)))
 
     def _conv(self, n: Node) -> NodeText:
         p = n.params
@@ -252,11 +270,8 @@ class Labeler:
     def _noise(self, n: Node) -> NodeText:
         return NodeText(n.label or NOISE.get(n.op, n.op))
 
-    def _arithmetic(self, n: Node) -> NodeText:
-        symbol = MERGE_SYMBOLS.get(n.op.rstrip("_"), n.op)
-        constants = ", ".join(_num(a) for a in n.params["args"] if not isinstance(a, tuple))
-        label = f"{symbol} {constants}" if constants else pretty(n.op)
-        return NodeText(label, self._join(self._folded(n)))
+    def _topk(self, n: Node) -> NodeText:
+        return NodeText(f"topk {_num(n.params['args'][0])}", self._join(self._folded(n)))
 
     # ------------------------------------------------------------------ edges
 

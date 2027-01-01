@@ -12,6 +12,7 @@ from tensorgami.ir.model import (
     Graph,
     Group,
     Node,
+    NumberType,
     ParamValue,
     Repeat,
     RepeatKind,
@@ -89,6 +90,7 @@ class GraphBuilder:
         call_index: int = 0,
         params: Mapping[str, ParamValue] | None = None,
         outputs: Sequence[Shape] = (),
+        types: Sequence[NumberType] = (),
         module: str = "",
     ) -> str:
         node_id = node_id or f"n{len(self._nodes)}"
@@ -97,7 +99,16 @@ class GraphBuilder:
         if group not in self._groups:
             raise GraphError(f"node '{node_id}' placed in unknown group '{group}'")
         self._nodes[node_id] = Node(
-            node_id, op, category, label, group, call_index, params or {}, tuple(outputs), module
+            node_id,
+            op,
+            category,
+            label,
+            group,
+            call_index,
+            params or {},
+            tuple(outputs),
+            module,
+            output_types=() if set(types) <= {NumberType.FLOAT} else tuple(types),
         )
         return node_id
 
@@ -108,9 +119,21 @@ class GraphBuilder:
         except KeyError:
             raise GraphError(f"unknown node '{node_id}'") from None
 
-    def input(self, shape: Shape, *, node_id: str | None = None, label: str = "input") -> str:
+    def input(
+        self,
+        shape: Shape,
+        *,
+        node_id: str | None = None,
+        label: str = "input",
+        type_: NumberType = NumberType.FLOAT,
+    ) -> str:
         return self.node(
-            INPUT_OP, node_id=node_id, category=OpCategory.IO, label=label, outputs=[shape]
+            INPUT_OP,
+            node_id=node_id,
+            category=OpCategory.IO,
+            label=label,
+            outputs=[shape],
+            types=[type_],
         )
 
     def output(

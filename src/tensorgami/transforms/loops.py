@@ -24,9 +24,27 @@ from collections.abc import Hashable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
 
-from tensorgami.ir import LOOP, MODELS, ROOT, Edge, Graph, Group, Node, ParamValue, RepeatKind
-from tensorgami.transforms.base import FROM_ZERO, rebuild, settings
-from tensorgami.transforms.cleanup import WEIGHTS, FoldIntoPrevious, dead_ends
+from tensorgami.ir import (
+    LOOP,
+    MODELS,
+    ROOT,
+    RUN,
+    Edge,
+    Graph,
+    Group,
+    Node,
+    ParamValue,
+    RepeatKind,
+)
+from tensorgami.transforms.base import (
+    COLLECTS,
+    FROM_ZERO,
+    GraphTransform,
+    Pipeline,
+    rebuild,
+    settings,
+)
+from tensorgami.transforms.cleanup import WEIGHTS, FoldIntoPrevious, RemoveDeadEnds, dead_ends
 from tensorgami.transforms.repeats import (
     WRITES,
     does,
@@ -54,8 +72,6 @@ JOINS = frozenset({"add", "mul", "maximum", "minimum", "cat", "concat", "concate
     "vstack",
     "dstack",
 }
-#: ``params`` key of a box that stands for a chain of writes, and so takes results one by one
-COLLECTS = "collects"
 #: Operations that take a part of a tensor: here each pass may take the next one
 SLICES = frozenset({"getitem", "select", "narrow"})
 #: Here each may ask for its own number: ``chosen == i``
@@ -113,7 +129,8 @@ class FoldLoops:
     :class:`~tensorgami.transforms.FoldRepeats` and to the unrolled view.
 
     It has to run before activations are folded into their layers: whether one could be may
-    differ from the first pass to the next."""
+    differ from the first pass to the next. ``then``: what else follows; only what that leaves
+    counts as a box."""
 
     name = "fold-loops"
 
@@ -124,10 +141,12 @@ class FoldLoops:
         layers: bool = True,
         time: bool = True,
         closed: Iterable[OpCategory] = (),
+        then: GraphTransform | None = None,
     ) -> None:
         self.depth = depth
         self.layers, self.time = layers, time
         self.closed = frozenset(closed)  # modules of these kinds are drawn as one box anyway
+        self.then = then or Pipeline([RemoveDeadEnds(), FoldIntoPrevious()])
 
     def apply(self, graph: Graph) -> Graph:
         for folded in self.steps(graph):
@@ -138,9 +157,10 @@ class FoldLoops:
         """The graph after each loop that is folded, one by one."""
         models = MODELS in graph.metadata  # several models: each stays what it is
         waiting = [g.id for g in graph.children(ROOT)] if models else [ROOT]
+        drawn = _drawn(graph, self.then)
         while waiting:
             around, last = waiting.pop(), None
-            while (loop := self._next(graph, around, last)) is not None:
+            while (loop := self._next(graph, around, last, drawn)) is not None:
                 graph, last = _fold(graph, around, loop), loop
                 yield graph
             for child in graph.children(around):
@@ -149,12 +169,14 @@ class FoldLoops:
                 if shown and child.category not in self.closed:
                     waiting.append(child.id)
 
-    def _next(self, graph: Graph, around: str, last: _Loop | None) -> _Loop | None:
+    def _next(
+        self, graph: Graph, around: str, last: _Loop | None, drawn: frozenset[str]
+    ) -> _Loop | None:
         """The loop to fold next: the one that saves the most boxes. If more are just like the
         last one, they go first: they may be parts of a loop whose passes look equal only when
         all of them are folded. Branches side by side go before all others: with their sum
         between them they look like a chain."""
-        items = _items(graph, around)
+        items = _items(graph, around, drawn)
         chains = _chains(graph, items)
         apart = [item for item in items if not chains.keys() >= set(item.nodes)]
         found = [
@@ -206,15 +228,31 @@ def _is_repeat(graph: Graph, loop: _Loop) -> bool:
 # --------------------------------------------------------------------------- finding loops
 
 
-def _items(graph: Graph, around: str) -> list[_Item]:
+def _drawn(graph: Graph, then: GraphTransform) -> frozenset[str]:
+    """The operations that have a box in the end. For a module that is one box by then, that is
+    the first in it. A sum, or a formula too long to be written, may well be the work of a loop:
+    there it is every operation."""
+    first: dict[str, str] = {}
+    for n in graph.nodes:
+        for group in (n.group, *(g.id for g in graph.ancestors(n.group))):
+            first.setdefault(f"<{group}>", n.id)
+    found: set[str] = set()
+    for n in then.apply(graph).nodes:
+        found.add(first.get(n.id, n.id))
+        if n.category is OpCategory.MERGE or n.label:
+            found.update(n.params.get(RUN, ()))
+    return frozenset(found)
+
+
+def _items(graph: Graph, around: str, drawn: frozenset[str]) -> list[_Item]:
     """What a module holds, in the order it ran, but for the inputs and outputs of the figure."""
     place = {n.id: i for i, n in enumerate(graph.nodes)}
-    found, no_box = rows_found(graph), {*FoldIntoPrevious().boxes(graph), *dead_ends(graph)}
+    found = rows_found(graph)
 
     def item(nodes: Sequence[Node], what: Hashable, module: str, group: str = "") -> _Item:
         # names that differ in more than a number (``mu``, ``logvar``) mean different things
         name = re.sub(r"\d+", "#", module)
-        boxes = sum(n.id not in no_box for n in nodes)
+        boxes = sum(n.id in drawn for n in nodes)
         return _Item(tuple(n.id for n in nodes), (what, name), boxes, group)
 
     items = [
@@ -708,8 +746,8 @@ def _fold(graph: Graph, around: str, loop: _Loop) -> Graph:
         shapes = n.output_shapes
         n = for_all(n, twins.get(n.id, []))
         if n.id in loop.joins:  # the last one has the result of all
-            mark = {COLLECTS: True} if n.op.rstrip("_") in WRITES else {}
-            n = dataclasses.replace(n, output_shapes=shapes, params={**n.params, **mark})
+            params = {**n.params, COLLECTS: True}
+            n = dataclasses.replace(n, output_shapes=shapes, params=params)
         kept.append(dataclasses.replace(n, group=frame) if n.id in inside else n)
     repeats = _repeats_left(graph, loop)
     edges = shaped(edges, kept)

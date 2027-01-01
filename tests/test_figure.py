@@ -18,6 +18,7 @@ from tensorgami.layout import LayoutOptions, layout
 from tensorgami.render import Paint, render_svg
 from tensorgami.render.mpl import (
     MatplotlibCanvas,
+    characters,
     font_families,
     font_weight,
     render_figure,
@@ -42,13 +43,34 @@ def figure(theme):
     ("text", "math"),
     [
         ("Conv 3×3", "Conv 3×3"),
-        ("x_{t-1}", "x$_{t-1}$"),
-        ("h^{2} and $5", r"h$^{2}$ and \$5"),
-        ("a_{b_c}", r"a$_{b\_c}$"),
+        ("x_{t-1}", r"x$_{\mathregular{t-1}}$"),
+        ("h^{2} and $5", r"h$^{\mathregular{2}}$ and \$5"),
+        ("a_{b_c}", r"a$_{\mathregular{b\_c}}$"),
     ],
 )
 def test_markup_becomes_mathtext(text, math):
     assert to_mathtext(text) == math
+
+
+def test_a_symbol_that_the_font_lacks_comes_from_another_one(caplog):
+    """matplotlib looks for it in the next font only if a text has no index."""
+    letters = "−x12 "
+    assert to_mathtext("x ‖ x", letters) == "x ‖ x"
+    assert to_mathtext("−x_{2} ‖ x_{1}", letters) == (
+        r"−x$_{\mathregular{2}}$ $\mathrm{‖}$ x$_{\mathregular{1}}$"
+    )
+    assert r"$\mathbf{‖}$" in to_mathtext("x_{2} ‖ x_{1}", letters, bold=True)
+    assert "‖" in characters("DejaVu Sans") and "\u0fff" not in characters("DejaVu Sans")
+
+    def picture(text: str) -> bytes:
+        canvas = MplFigure(figsize=(1, 1), dpi=100)
+        canvas.text(0.1, 0.5, to_mathtext(text, letters), family="DejaVu Sans")
+        canvas.savefig(out := io.BytesIO(), format="png")
+        return out.getvalue()
+
+    with caplog.at_level(logging.WARNING, logger="matplotlib.mathtext"):
+        assert picture("x_{1} ‖") != picture("x_{1} ¤")
+    assert not caplog.records  # "… does not have a glyph … substituting with a dummy symbol"
 
 
 def test_font_stack_keeps_installed_fonts_and_a_glyph_fallback(caplog):
@@ -86,7 +108,7 @@ def test_canvas_keeps_paint_order_and_units(theme):
     (line,) = ax.lines
     assert line.get_linewidth() == pytest.approx(1.125)
     (text,) = ax.texts
-    assert text.get_text() == "x$_{t}$" and text.get_fontsize() == pytest.approx(9)
+    assert text.get_text() == r"x$_{\mathregular{t}}$" and text.get_fontsize() == pytest.approx(9)
     assert ax.get_ylim()[0] > ax.get_ylim()[1]  # y points down, as in the scene
 
 

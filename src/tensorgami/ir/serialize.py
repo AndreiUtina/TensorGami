@@ -46,6 +46,7 @@ def to_dict(graph: Graph) -> dict[str, Any]:
                 "call_index": n.call_index,
                 "params": {k: _param_out(v) for k, v in n.params.items()},
                 "outputs": [list(s) for s in n.output_shapes],
+                **({"types": [t.value for t in n.output_types]} if n.output_types else {}),
                 "module": n.module,
                 "count": n.count,
             }
@@ -106,6 +107,7 @@ def from_dict(data: Mapping[str, Any], *, validate: bool = True) -> Graph:
                     tuple(_shape_in(s) for s in n.get("outputs", [])),
                     n.get("module", ""),
                     n.get("count", 1),
+                    tuple(n.get("types", ())),
                 )
                 for n in data["nodes"]
             ),

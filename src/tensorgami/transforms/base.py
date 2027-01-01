@@ -7,10 +7,21 @@ modified (graphs are immutable).
 from __future__ import annotations
 
 import dataclasses
+import math
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from typing import Protocol
 
-from tensorgami.ir import Edge, Graph, GraphValidator, Group, Node, ParamValue, Repeat
+from tensorgami.ir import (
+    Edge,
+    Graph,
+    GraphValidator,
+    Group,
+    Node,
+    NumberType,
+    ParamValue,
+    Repeat,
+)
+from tensorgami.ir.formula import OPERANDS
 from tensorgami.vocabulary import EdgeKind, OpCategory
 
 
@@ -68,17 +79,39 @@ def rebuild(
     return GraphValidator().ensure_valid(new)
 
 
+#: In ``Edge.through``: what comes next is another way in which the same tensor is read
+AND = ("and",)
+
+Way = tuple[ParamValue, ...]  # what happens to a tensor between two boxes, step by step
+
+
+def ways(edge: Edge) -> list[Way]:
+    """The ways in which the target of an edge reads its tensor: ``x`` and its transpose."""
+    found: list[list[ParamValue]] = [[]]
+    for step in edge.through:
+        if step == AND:
+            found.append([])
+        else:
+            found[-1].append(step)
+    return [tuple(way) for way in found]
+
+
+def read_in(edge: Edge, found: Iterable[Way]) -> Edge:
+    """The edge with other :func:`ways`, each of them once."""
+    first, *others = dict.fromkeys(found)
+    through = (*first, *(step for way in others for step in (AND, *way)))
+    return dataclasses.replace(edge, through=through)
+
+
 def normalize_edges(edges: Iterable[Edge]) -> list[Edge]:
     """Drop duplicates (same source port, target and kind) and number each target's input
     ports 0, 1, … in order."""
     unique: dict[tuple, Edge] = {}
     for e in edges:
-        first = unique.setdefault((e.source, e.source_port, e.target, e.kind), e)
-        if e.through != first.through:  # one tensor read in two ways: x and its transpose
-            ways = (*first.through, *e.through)
-            unique[e.source, e.source_port, e.target, e.kind] = dataclasses.replace(
-                first, through=ways
-            )
+        tensor = e.source, e.source_port, e.target, e.kind
+        first = unique.setdefault(tensor, e)
+        if e.through != first.through:
+            unique[tensor] = read_in(first, [*ways(first), *ways(e)])
     next_port: dict[str, int] = {}
     out = []
     for e in unique.values():
@@ -92,17 +125,22 @@ def normalize_edges(edges: Iterable[Edge]) -> list[Edge]:
 #: has a single input. It stays while loops are looked for, so that every pass has its ``+``.
 FROM_ZERO = "from_zero"
 
+#: ``params`` key of a box that stands for a chain, ``total + a + b + …``, whose terms are the
+#: passes of a loop, and so takes them one by one
+COLLECTS = "collects"
+
 #: Arithmetic, where a whole number is a scale or a shift like any other: ``2**i * x``
-ARITHMETIC = frozenset({"add", "sub", "mul", "div", "true_divide", "pow"})
+ARITHMETIC = frozenset({"add", "sub", "mul", "div", "true_divide", "pow", "rsub", "rdiv", "rpow"})
 
 
 def settings(node: Node) -> tuple:
     """The settings that tell two layers apart: kernel, dilation, axis, slice… Copies may still
     differ in what follows the depth, i.e. dropout rates and other decimal numbers (the scale of
-    a residual), and in the names of the weights they read."""
+    a residual), in the names of the weights they read, and in what the first of them begins
+    with: a constant, where the others go on from the copy before."""
     if node.category is OpCategory.REGULARIZATION:
         return ()
-    free = ("weights", FROM_ZERO)
+    free = ("weights", "buffers", FROM_ZERO, OPERANDS)
     numbers = (float, int) if node.op.rstrip("_") in ARITHMETIC else (float,)
     return tuple((k, _without(numbers, v)) for k, v in sorted(node.params.items()) if k not in free)
 
@@ -111,6 +149,13 @@ def _without(numbers: tuple[type, ...], value: ParamValue) -> ParamValue:
     if isinstance(value, tuple):
         return tuple(_without(numbers, v) for v in value)
     return "number" if type(value) in numbers else value
+
+
+def numbers_in(node: Node, port: int = 0) -> tuple[int, int]:
+    """How many numbers an output has: the known sizes, multiplied, and how many are unknown."""
+    shape = node.output_shapes[port] if port < len(node.output_shapes) else ()
+    known = [size for size in shape if size is not None]
+    return math.prod(known), len(shape) - len(known)
 
 
 def data_inputs(graph: Graph, node_id: str) -> list[Edge]:
@@ -216,6 +261,11 @@ def exit_shapes(graph: Graph, exits: list[tuple[str, int]]) -> tuple:
     return tuple(shapes)
 
 
+def exit_types(graph: Graph, exits: list[tuple[str, int]]) -> tuple[NumberType, ...]:
+    types = tuple(graph.node(node_id).type_of(port) for node_id, port in exits)
+    return types if set(types) - {NumberType.FLOAT} else ()
+
+
 def summary_node(
     graph: Graph,
     node_id: str,
@@ -239,4 +289,5 @@ def summary_node(
         {"collapsed": size} if size else {},
         exit_shapes(graph, exits),
         module,
+        output_types=exit_types(graph, exits),
     )

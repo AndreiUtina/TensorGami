@@ -85,8 +85,10 @@ tg.draw({"generator": G, "discriminator": D}, {"generator": (z, y), "discriminat
 - **Levels of detail**: the whole system, stages, layers or single operators. Repeated blocks
   fold into one frame marked ×N, and so do loops in your code: parallel experts become a pile of
   cards, the steps of a solver "×4 steps". Activations fold into the layer before them, and shapes
-  appear on the wires where they change. With `level="auto"` a large network closes its modules,
-  innermost first, until the text is easy to read on the page, the slide or the screen.
+  appear on the wires where they change. What you compute between the layers is written as a
+  formula, `x / √mean(x²)`; masks, indices and constants take no boxes. With `level="auto"` a large
+  network closes its modules, innermost first, until the text is easy to read on the page, the slide
+  or the screen.
 - **Views**: block diagrams (`view="block"`), recurrent networks unrolled over time
   (`"unrolled"`), CNNs as 3-D tensor volumes (`"volume"`) and recurrent cells as their gates
   (`"cell"`). Encoder–decoders with nested skips (U-Net, pix2pix) fold into a U.

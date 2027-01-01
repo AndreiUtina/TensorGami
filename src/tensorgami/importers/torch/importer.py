@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import sys
 import warnings
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -13,9 +13,15 @@ import torch
 from torch import nn
 
 from tensorgami.importers.base import ImporterError, UnclassifiedOpWarning
-from tensorgami.importers.torch.catalog import LEAF_MODULES
-from tensorgami.importers.torch.convert import ConversionReport, GraphConverter, call_store
+from tensorgami.importers.torch.catalog import LEAF_MODULES, SHAPE_ONLY
+from tensorgami.importers.torch.convert import (
+    ConversionReport,
+    GraphConverter,
+    call_store,
+    storage_key,
+)
 from tensorgami.importers.torch.isolation import isolated, model_device
+from tensorgami.importers.torch.nested import labelled, to_device
 from tensorgami.importers.torch.overrides import Overrides
 from tensorgami.importers.torch.recorder import Recorder, mro_names
 from tensorgami.ir import Graph
@@ -61,8 +67,7 @@ class TorchImporter:
             )
         if not isinstance(model, nn.Module):
             raise ImporterError(f"expected a torch.nn.Module, got {type(model).__name__}")
-        device = model_device(model)
-        example_input = _to_device(example_input, device)
+        example_input = to_device(example_input, model_device(model))
         recorder = Recorder(model, self._is_leaf, capture=activations)
         try:
             with isolated(model), recorder, recorder.mode():
@@ -73,8 +78,8 @@ class TorchImporter:
         converter = GraphConverter(self._overrides, activations=activations)
         graph, report = converter.convert(
             recorder,
-            list(_labelled(example_input, "input")),
-            list(_labelled(output, "output")),
+            _inputs(example_input, recorder),
+            _outputs(output),
             name=type(model).__name__,
             root_type=type(model).__name__,
             metadata={"framework": "torch", "torch_version": torch.__version__},
@@ -124,39 +129,31 @@ def _call(model: nn.Module, example_input: Any) -> Any:
     return model(example_input)
 
 
-def _to_device(obj: Any, device: torch.device | None) -> Any:
-    if device is None:
-        return obj
-    if isinstance(obj, torch.Tensor):
-        return obj if obj.device == device else obj.to(device)
-    if isinstance(obj, tuple):
-        return tuple(_to_device(o, device) for o in obj)
-    if isinstance(obj, list):
-        return [_to_device(o, device) for o in obj]
-    if isinstance(obj, Mapping):
-        return {k: _to_device(v, device) for k, v in obj.items()}
-    return obj
+def _inputs(example_input: Any, recorder: Recorder) -> list[tuple[str, torch.Tensor]]:
+    """The tensors that go in, by name. Of those in an object (a graph with its nodes and edges)
+    only what the model reads."""
+    given = {id(t) for _, t in labelled(example_input, "input")}
+    read = {
+        storage_key(t) or id(t)
+        for op in recorder.ops
+        if op.is_module or op.op not in SHAPE_ONLY
+        for t in op.inputs
+    }
+    return [
+        (label, t)
+        for label, t in labelled(example_input, "input", objects=True)
+        if id(t) in given or (storage_key(t) or id(t)) in read
+    ]
 
 
-def _labelled(obj: Any, prefix: str) -> Iterator[tuple[str, torch.Tensor]]:
-    """(label, tensor) pairs: 'input' for a single tensor, 'input 0', 'input 1' for tuples,
-    dict keys for keyword arguments and dict-like outputs."""
-    if isinstance(obj, torch.Tensor):
-        yield prefix, obj
-    elif isinstance(obj, Mapping):
-        for key, value in obj.items():
-            yield from _labelled(value, str(key))
-    elif isinstance(obj, (tuple, list)):
-        tensors = [o for o in obj if isinstance(o, (torch.Tensor, tuple, list, Mapping))]
-        if len(tensors) == 1 and isinstance(tensors[0], torch.Tensor):
-            yield prefix, tensors[0]
-            return
-        for index, item in enumerate(obj):
-            yield from _labelled(item, f"{prefix} {index}")
+def _outputs(output: Any) -> list[tuple[str, torch.Tensor]]:
+    """The tensors that come out, by name. Objects count if there is nothing else: beside its
+    result a model may return its cache."""
+    return list(labelled(output, "output")) or list(labelled(output, "output", objects=True))
 
 
 def _shapes(obj: Any) -> str:
-    shapes = [f"{label} {tuple(t.shape)}" for label, t in _labelled(obj, "input")]
+    shapes = [f"{label} {tuple(t.shape)}" for label, t in labelled(obj, "input", objects=True)]
     return ", ".join(shapes) or "no tensors"
 
 

@@ -6,7 +6,13 @@ pipeline for a level, and :class:`Pipeline` composes custom ones.
 
 from __future__ import annotations
 
+from tensorgami.transforms.arithmetic import JoinArithmetic, WriteFormulas
 from tensorgami.transforms.base import GraphTransform, Pipeline
+from tensorgami.transforms.bookkeeping import (
+    CloseCustomLayers,
+    RemoveComputedConstants,
+    RemoveIndexArithmetic,
+)
 from tensorgami.transforms.cleanup import (
     FoldIntoPrevious,
     JoinIndexedSums,
@@ -23,6 +29,7 @@ from tensorgami.transforms.recurrence import DetectRecurrence
 from tensorgami.transforms.repeats import DetectLayerRepeats, FoldRepeats
 
 __all__ = [
+    "CloseCustomLayers",
     "CollapseCells",
     "CollapseGroups",
     "CollapseToSystem",
@@ -33,14 +40,18 @@ __all__ = [
     "FoldLoops",
     "FoldRepeats",
     "GraphTransform",
+    "JoinArithmetic",
     "JoinIndexedSums",
     "Level",
     "Pipeline",
     "PruneEmptyGroups",
+    "RemoveComputedConstants",
     "RemoveConstants",
     "RemoveDeadEnds",
+    "RemoveIndexArithmetic",
     "RemoveLayoutOps",
     "RemoveZeroSums",
+    "WriteFormulas",
     "details",
     "pipeline_for",
     "simplify",

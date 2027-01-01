@@ -82,7 +82,7 @@ _FUNCTIONS: dict[C, tuple[str, ...]] = {
     C.LINEAR: _names("linear bilinear matmul mm bmm addmm baddbmm einsum mv addmv"),
     C.ACTIVATION: _names("""relu relu6 leaky_relu elu selu celu gelu silu mish sigmoid tanh
                             softmax log_softmax softplus softsign hardtanh hardswish hardsigmoid
-                            glu logsigmoid prelu rrelu threshold tanhshrink exp log"""),
+                            glu logsigmoid prelu rrelu threshold tanhshrink exp log sin cos"""),
     C.NORM: _names("""batch_norm layer_norm group_norm instance_norm local_response_norm
                       normalize rms_norm"""),
     C.RESAMPLE: _names("""max_pool1d max_pool2d max_pool3d avg_pool1d avg_pool2d avg_pool3d
@@ -98,7 +98,9 @@ _FUNCTIONS: dict[C, tuple[str, ...]] = {
                          contiguous getitem split chunk unbind expand expand_as repeat tile
                          narrow select movedim swapaxes swapdims view_as reshape_as flip roll
                          pad to float double half bfloat16 int long bool type clone detach T mT
-                         H mH index_select gather masked_select data real imag"""),
+                         H mH index_select gather masked_select data real imag broadcast_to
+                         broadcast_tensors short type_as cpu cuda pin_memory requires_grad positive
+                         resolve_conj resolve_neg atleast_1d atleast_2d atleast_3d"""),
     C.MERGE: _names("cat concat concatenate stack hstack vstack dstack"),
     C.STOCHASTIC: _names("""randn rand randint randn_like rand_like randint_like normal
                             bernoulli multinomial randperm poisson"""),
@@ -115,18 +117,22 @@ FUNCTION_CATEGORY: dict[str, C] = {n: cat for cat, names in _FUNCTIONS.items() f
 #: (category 'other') when one operand is a Python number, e.g. ``0.5 * logvar``.
 ARITHMETIC: frozenset[str] = frozenset(
     _names("""add sub mul div true_divide floor_divide maximum minimum where remainder fmod
-              atan2 hypot logaddexp""")
+              atan2 hypot logaddexp rsub rdiv rfloor_divide rremainder""")
 )
+
+#: Here it matters which operand comes first. ``1 - x`` is recorded as ``rsub(x, 1)``, as in
+#: ``torch.rsub``, so that it does not look like ``x - 1``.
+ORDERED: frozenset[str] = frozenset(_names("sub div true_divide floor_divide remainder pow"))
 
 #: Known operations without a dedicated category: drawn as 'other', without a warning.
 KNOWN_OTHER: frozenset[str] = frozenset(
-    _names("""neg abs sqrt rsqrt pow square reciprocal mean sum prod max min amax amin argmax
-              argmin std var norm clamp clip sign round floor ceil trunc cumsum cumprod
-              logsumexp sort topk eq ne lt le gt ge logical_not logical_and logical_or
-              logical_xor masked_fill masked_scatter fill copy zero index_put index_add
-              index_copy scatter scatter_add nonzero argwhere unique nan_to_num
-              isnan isinf sin cos erf all any count_nonzero diff outer cross dot trace diag
-              diagonal setitem""")
+    _names("""neg abs sqrt rsqrt pow rpow square reciprocal mean sum prod max min amax amin argmax
+              argmin std var norm clamp clip clamp_min clamp_max sign round floor ceil trunc
+              cumsum cumprod logsumexp sort topk eq ne lt le gt ge logical_not logical_and
+              logical_or logical_xor masked_fill masked_scatter fill copy zero index_put
+              index_add index_copy scatter scatter_add nonzero argwhere unique nan_to_num isnan
+              isinf isfinite isclose erf all any _is_all_true _is_any_true count_nonzero diff
+              outer cross dot trace diag diagonal setitem""")
 )
 
 #: Operations that read their tensor argument only for its *shape*: they become sources
@@ -136,13 +142,20 @@ SHAPE_ONLY: frozenset[str] = frozenset(
               new_zeros new_ones new_full new_empty new_tensor""")
 )
 
+#: Operations that take a second tensor just to make the first one like it
+LIKE_ANOTHER: frozenset[str] = frozenset(_names("expand_as view_as reshape_as type_as to"))
+
+#: Operations that take entries of their first tensor where the others say. If that is a table of
+#: the model, they are an embedding.
+LOOKUPS: frozenset[str] = frozenset(_names("getitem index_select gather take take_along_dim"))
+
 #: Fused operations that hide sub-module structure (ADR-0003 consequence).
 FUSED: frozenset[str] = frozenset(
     _names("_transformer_encoder_layer_fwd _native_multi_head_attention")
 )
 
 _REFLECTED = frozenset(
-    _names("add sub mul truediv floordiv mod pow matmul and or xor lshift rshift")
+    _names("add sub mul div truediv floordiv mod pow matmul and or xor lshift rshift")
 )
 _RENAMES = {
     "truediv": "div",
@@ -151,6 +164,7 @@ _RENAMES = {
     "and": "logical_and",
     "or": "logical_or",
     "xor": "logical_xor",
+    "invert": "logical_not",
 }
 
 _GROUP_KEYWORDS: tuple[tuple[tuple[str, ...], C], ...] = (
@@ -166,12 +180,13 @@ _GROUP_KEYWORDS: tuple[tuple[tuple[str, ...], C], ...] = (
 
 def normalize_op_name(name: str) -> str:
     """``__add__``/``__radd__`` → ``add``; ``__iadd__`` → ``add_``; ``__getitem__`` →
-    ``getitem``; ``__truediv__`` → ``div``."""
+    ``getitem``; ``__truediv__`` → ``div``; ``__rsub__`` → ``rsub`` (:data:`ORDERED`)."""
     if name.startswith("__") and name.endswith("__"):
         core = name.strip("_")
         if core.startswith("r") and core[1:] in _REFLECTED:
-            core = core[1:]
-        elif core.startswith("i") and core[1:] in _REFLECTED:
+            core = _RENAMES.get(core[1:], core[1:])
+            return "r" + core if core in ORDERED else core
+        if core.startswith("i") and core[1:] in _REFLECTED:
             return _RENAMES.get(core[1:], core[1:]) + "_"
         return _RENAMES.get(core, core)
     return name

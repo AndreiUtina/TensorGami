@@ -10,6 +10,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 from models import REFERENCE  # noqa: E402
+from models.handwritten import Net  # noqa: E402
 from test_animation import shown  # noqa: E402
 from torch import nn  # noqa: E402
 
@@ -117,6 +118,24 @@ def test_every_box_shows_what_it_outputs():
     assert {n.id for n in boxes} == set(fig.activations)
     conv = next(n for n in boxes if n.label.startswith("Conv") and "ReLU" in n.detail)
     assert fig.activations[conv.id][0].low == 0  # its ReLU folded in: the maps after it
+
+
+def test_a_box_of_arithmetic_shows_what_its_last_operation_makes():
+    """And the layer before it what it makes itself, not what comes of that."""
+
+    def run(net, x):
+        h = net.a(x)
+        made.append(h)
+        made.append(h.pow(2).mean(-1, keepdim=True).sqrt())
+        return net.b(made[-1])
+
+    made: list[torch.Tensor] = []
+    net = Net(run, a=nn.Linear(8, 8), b=nn.Linear(1, 2))
+    fig = tg.draw(net, torch.randn(1, 8), activations=True)
+    _, linear, unit, *_ = fig.graph.nodes
+    assert unit.op == "arithmetic" and set(fig.activations) == {n.id for n in fig.graph.nodes}
+    shown = [fig.activations[n.id][0].high for n in (linear, unit)]
+    assert shown == pytest.approx([tensor.max().item() for tensor in made])
 
 
 def test_the_still_figure_is_unchanged():

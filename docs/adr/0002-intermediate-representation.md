@@ -18,7 +18,8 @@ their module path, the producing operation of every input tensor, and output sha
 - **`Node`**: id, `op` (e.g. `Conv2d`, `add`), `category: OpCategory`, `label`, `params`
   (selected hyper-parameters such as kernel size or channels), `module_path`, `call_index`
   (which invocation of a module this was; it separates the time steps of a recurrent cell),
-  and the shapes of its outputs.
+  and the shapes of its outputs and what their numbers are (`output_types`: decimals, whole
+  numbers, truth values or complex numbers).
 - **`Edge`**: source node and output index → target node and input index, the tensor shape,
   and `kind: EdgeKind` (data, state, stochastic, training, tied).
 - **`Group`**: a node of the module tree (path, type name, label, category override) with
@@ -91,6 +92,40 @@ copies.
 `tests/fold_checks.py` states what a true fold is a second time, independently of the code that
 folds. The tests ask it about the test networks and about loops made up at random.
 
+*What is no layer (2026-12-31):* a trace has every operation in `forward`. Drawn as boxes, most of
+them look like layers and are none. The layer level makes this of them:
+
+| In the trace | In the figure |
+|---|---|
+| a module of the user's own with no layer inside (an `RMSNorm`, a rotary embedding) | one box with its name |
+| arithmetic on one tensor, or that reduces up to three | one box with its formula: `x / √mean(x²)`, `sum(x·y)` |
+| a sum of several tensors, some of them scaled | one `+` with a note: `x + 0.1·y` |
+| one step after a layer | a part of the layer's second line: `8→8, × scale` |
+| work on an index or a mask, to choose entries or for a layer | nothing; the wire goes past it |
+| what is made of constants alone (a causal mask) | nothing, or a number in a formula |
+| an entry of a table of the model, `table[ids]` | an embedding with the name of the table |
+| a change of type | nothing, unless it changes the numbers: `trunc(x)`, `x ≠ 0` |
+
+- **A formula is right, or it is not there.** It is kept as nested tuples in `params["formula"]`
+  (`("div", ("input", 0), 2)`), so that copies can be compared and the notation stays in one place
+  (`ir/formula.py`). Where the trace does not say enough, the operations keep their boxes. A formula
+  that would be too long to read gives way to "8 operations" and the functions in them.
+- **It hides no wiring.** A `+` of two tensors that come in is always drawn, because it may end a
+  residual connection. So is every place where tensors meet in another way, such as a gate.
+- **x is the oldest tensor.** A formula numbers its tensors in the order in which the boxes ran that
+  made them, however the code is written; what a loop hands on comes first. So the scaled tensor in
+  `x + 0.1·y` is the branch, and a `−` that takes the older from the newer has the note `y − x`.
+- **Runs are joined last**, after copies are folded. One run then stands for all, and a number that
+  differs between them is written `c`.
+- **An index is told from data** by its type and by its place among the operands: in
+  `(ids + 1)[mask]` the mask is hidden and the `+ 1` is not. `params["operands"]` notes the weights
+  and constants that no edge brings, in order, and `params["run"]` the operations that a box stands
+  for.
+
+Two checks in the tests share no code with all this. `tests/figure_checks.py` compares the boxes and
+wires of a figure with the whole trace, and `tests/formula_reader.py` computes the outputs of a
+network from nothing but the texts in its figure. Both run on programs made up at random, too.
+
 ## Alternatives considered
 
 - **networkx graphs.** They are flexible, but untyped (attributes are free-form dicts), add a
@@ -99,6 +134,8 @@ folds. The tests ask it about the test networks and about loops made up at rando
   fails on (see ADR-0003).
 - **Find the loops in the model's source code.** It would have to follow every call into other
   functions and libraries, and a loop in the code does not say that its passes do the same.
+- **One box "arithmetic" for each run.** Easy to build, but the figure would not say what the
+  network computes.
 - **Draw the module tree only (no op-level graph).** This loses functional operations such
   as `x + y` (residuals), `torch.cat` and `split` (ConvLSTM gates), which carry the essential
   structure of most target models.

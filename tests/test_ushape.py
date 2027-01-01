@@ -288,7 +288,8 @@ def test_skips_nested_inside_a_repeated_block_are_not_a_u():
             add = b.node("add", category=C.MERGE, group=block, outputs=[(1, 8)])
             b.edge(last, add)
             b.edge(source, add)
-            last = add
+            last = b.node("LayerNorm", category=C.NORM, group=block, outputs=[(1, 8)])
+            b.edge(add, last)
     b.output(last)
     once = simplify(b.build(), 2, fold_layers=False)
     assert FoldUShape().apply(once) != once  # nested deeply enough to look like one

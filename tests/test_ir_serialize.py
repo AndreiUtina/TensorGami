@@ -8,7 +8,17 @@ import pytest
 from ir_fixtures import ALL, convlstm, residual_cnn, transformer
 from random_networks import looping_network
 
-from tensorgami.ir import SCHEMA_VERSION, GraphError, from_dict, from_json, to_dict, to_json
+from tensorgami.ir import (
+    SCHEMA_VERSION,
+    GraphBuilder,
+    GraphError,
+    NumberType,
+    from_dict,
+    from_json,
+    to_dict,
+    to_json,
+)
+from tensorgami.ir.formula import FORMULA, INPUT
 from tensorgami.transforms import simplify
 
 
@@ -43,6 +53,23 @@ def test_output_is_deterministic_and_versioned():
     conv = data["nodes"][1]
     assert conv["params"]["kernel_size"] == [3, 3]  # tuples become JSON lists
     assert from_dict(data).nodes[1].params["kernel_size"] == (3, 3)  # and back
+
+
+def test_types_and_formulas_survive_the_round_trip():
+    """What the numbers are is only written where they are not all decimals."""
+    b = GraphBuilder("Net")
+    x = b.input((1, 4))
+    formula = ("mul", (INPUT, 0), ("gt", (INPUT, 0), 0.5))
+    positive = b.node("gt", outputs=[(1, 4)], types=[NumberType.BOOL], params={FORMULA: formula})
+    b.edge(x, positive)
+    b.output(positive)
+    graph = b.build()
+    data = json.loads(to_json(graph))
+    assert [n.get("types") for n in data["nodes"]] == [None, ["bool"], None]
+    back = from_dict(data)
+    assert back == graph and back.nodes[1].params[FORMULA] == formula
+    assert back.nodes[1].type_of(0) is NumberType.BOOL
+    assert back.nodes[0].type_of(0) is NumberType.FLOAT
 
 
 def test_wrong_schema_or_version_is_rejected():

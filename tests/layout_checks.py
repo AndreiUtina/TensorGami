@@ -15,7 +15,7 @@ from tensorgami.render.cards import beside_card, pile_badge
 from tensorgami.render.edges import EdgeRouter
 from tensorgami.render.groups import caption_boxes
 from tensorgami.render.text import HeuristicTextMeasurer
-from tensorgami.scene import Box, Edge, Group, Node, Point, Scene
+from tensorgami.scene import Box, Edge, Group, Node, Point, Scene, Side
 from tensorgami.style import TextRole, Theme
 
 EPS = 0.5
@@ -194,6 +194,36 @@ def check_labels(scene: Scene, theme: Theme, found: Wires) -> None:
         assert not overlap(box, other_box, pad=1), f"{name} covers {other}"
 
 
+def check_notes(scene: Scene, theme: Theme, found: Wires) -> None:
+    """What is written beside a circle can be read: no wire runs through it, and it lies on no
+    box and no other text."""
+    font = theme.font(TextRole.DETAIL)
+    high, away = font.size * 0.7, font.size * 0.8
+    shapes = _shapes(theme, found)
+    for n in scene.nodes:
+        if not (n.circle and n.detail) or n.id.startswith("legend:"):
+            continue
+        wide, r, c = HeuristicTextMeasurer().width(n.detail, font), n.circle / 2, n.box.center
+        x, y = {
+            Side.TOP: (c.x, c.y - r - away),
+            Side.BOTTOM: (c.x, c.y + r + away),
+            Side.RIGHT: (c.x + r + 6 + wide / 2, c.y),
+            Side.LEFT: (c.x - r - 6 - wide / 2, c.y),
+        }[n.note_side]
+        note = Box.centered(x, y, wide, high)
+        for edge, path in found:
+            for level, line, a, b in stretches(path):
+                across = (note.y, note.bottom) if level else (note.x, note.right)
+                start, end = (note.x, note.right) if level else (note.y, note.bottom)
+                hit = across[0] < line < across[1] and a < end and b > start
+                assert not hit, f"{edge.source}→{edge.target} runs through {n.detail!r} at {n.id}"
+        for other in scene.nodes:
+            clear = other is n or not overlap(note, other.box, pad=0.5)
+            assert clear, f"{n.detail!r} at {n.id} lies on {other.id}"
+        for edge, text in shapes:
+            assert not overlap(note, text, pad=1), f"{edge.label} covers {n.detail!r} at {n.id}"
+
+
 def check_cards(scene: Scene, theme: Theme, found: Wires) -> None:
     """Behind a box or a frame that stands for copies side by side, the cards of the others
     show. They keep the distances that a box does; a wire may cross them, but not run along, and
@@ -274,6 +304,7 @@ def check_scene(scene: Scene, graph: Graph, theme: Theme, *, monotonic: str | No
     check_clear_of_boxes(found, lines, nodes)
     check_tracks(found, lines, graph)
     check_labels(scene, theme, found)
+    check_notes(scene, theme, found)
     check_cards(scene, theme, found)
     for edge, path in found:
         low = min(min(p.x, p.y, scene.width - p.x, scene.height - p.y) for p in path)

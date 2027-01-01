@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from tensorgami.ir import Edge, Graph, Group, Node, Repeat, RepeatKind, Shape
+from tensorgami.ir.formula import shared, weight_name
 from tensorgami.transforms.base import rebuild, settings, without_groups
 from tensorgami.vocabulary import CONTAINERS, EdgeKind
 
@@ -62,7 +63,7 @@ def _own_name(group: Group) -> str:
 def does(node: Node, found: Mapping[str, int] = NOTHING) -> tuple:
     """What a box does, with whichever weights: equal for copies. (A table named after its
     weight, such as ``layers.0.pos``, has no name of its own.)"""
-    label = "" if node.label == ", ".join(node.params.get("weights", ())) else node.label
+    label = "" if node.label == weight_name(node) else node.label
     shapes = node.output_shapes
     if node.id in found:
         shapes = tuple(_one_row(shape, found[node.id]) for shape in shapes)
@@ -264,19 +265,21 @@ def _around(graph: Graph, repeat: Repeat) -> list[str]:
 def for_all(node: Node, twins: list[Node]) -> Node:
     """The kept node as it holds for every copy. A dropout rate, a constant or a weight's path
     that is the first copy's alone would read as if all copies had it."""
+    copies = (node, *twins)
     params = {
         k: v
         for k, v in node.params.items()
         if k == "collapsed"  # not a setting: it marks a module drawn as one box
         or all(t.params.get(k) == v for t in twins)
-    }
+    } | shared(copies)
     label = node.label
-    if any(t.label != label for t in twins):  # named after its weight: layers.0.pos → pos
-        ends = {n.label.rpartition(".")[2] for n in (node, *twins)}
-        label = ends.pop() if len(ends) == 1 else ""
+    if label and all(n.label == weight_name(n) for n in copies):
+        label = weight_name(dataclasses.replace(node, params=params))
+    elif any(t.label != label for t in twins):
+        label = ""
     elif not label and node.op in CONTAINERS:
-        label = _place_for_all([n.module for n in (node, *twins)])
-    outputs = [n.output_shapes for n in (node, *twins)]
+        label = _place_for_all([n.module for n in copies])
+    outputs = [n.output_shapes for n in copies]
     if len({tuple(map(len, shapes)) for shapes in outputs}) == 1:
         shapes = tuple(_size_for_all(copies) for copies in zip(*outputs, strict=True))
     else:

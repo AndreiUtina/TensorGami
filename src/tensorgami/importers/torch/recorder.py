@@ -3,8 +3,9 @@
 
 from __future__ import annotations
 
+import numbers
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -14,23 +15,17 @@ from torch.overrides import TorchFunctionMode
 
 from tensorgami.activations import Activation
 from tensorgami.importers.torch.capture import activation
-from tensorgami.importers.torch.catalog import normalize_op_name
+from tensorgami.importers.torch.catalog import (
+    LIKE_ANOTHER,
+    ORDERED,
+    base_op,
+    normalize_op_name,
+)
+from tensorgami.importers.torch.nested import iter_tensors
 from tensorgami.ir import ROOT, invocation_id
 
 LeafPolicy = Callable[[nn.Module, str], bool]
-_SCALARS = (int, float, bool, str)
-
-
-def iter_tensors(obj: Any) -> Iterator[torch.Tensor]:
-    """Tensors inside nested tuples, lists and dicts, in order."""
-    if isinstance(obj, torch.Tensor):
-        yield obj
-    elif isinstance(obj, (list, tuple)):
-        for item in obj:
-            yield from iter_tensors(item)
-    elif isinstance(obj, dict):
-        for item in obj.values():
-            yield from iter_tensors(item)
+_SCALARS = (numbers.Real, str)  # also the numbers of NumPy
 
 
 def mro_names(obj: object) -> tuple[str, ...]:
@@ -57,6 +52,8 @@ class OpRecord:
     inputs: list[torch.Tensor]  # data inputs, parameters and buffers excluded
     outputs: list[torch.Tensor]
     weights: tuple[str, ...] = ()  # names of parameters/buffers read by a functional op
+    buffers: tuple[str, ...] = ()  # those of them that are not trained
+    tensors: tuple[str | None, ...] = ()  # all it reads, in order: a weight's name, or data
     scalars: dict[str, Any] = field(default_factory=dict)
     mro: tuple[str, ...] = ()
     module_obj: nn.Module | None = None
@@ -86,6 +83,7 @@ class Recorder:
         self._weights: dict[int, str] = {}
         for name, tensor in [*model.named_parameters(), *model.named_buffers()]:
             self._weights.setdefault(id(tensor), name)
+        self._buffers = {name for name, _ in model.named_buffers()}
         self._calls: Counter[int] = Counter()
         self._stack: list[_Frame] = []
         self._handles: list[Any] = []
@@ -184,9 +182,13 @@ class Recorder:
         if not outputs:
             return
         everything = list(iter_tensors((args, kwargs)))
-        weights = tuple(
-            dict.fromkeys(self._weights[id(t)] for t in everything if id(t) in self._weights)
-        )
+        if base_op(name) in LIKE_ANOTHER:
+            everything = everything[:1]
+        tensors = tuple(self._weights.get(id(t)) for t in everything)
+        weights = tuple(dict.fromkeys(weight for weight in tensors if weight))
+        weight_first = len(tensors) == 2 and tensors[0] and not tensors[1]
+        if name in ORDERED and (weight_first or _number_first(args)):
+            name = "r" + name  # scale / x is rdiv(x, scale), and pow(2, x) is rpow(x, 2)
         self.ops.append(
             OpRecord(
                 op=name,
@@ -197,6 +199,8 @@ class Recorder:
                 inputs=[t for t in everything if id(t) not in self._weights],
                 outputs=outputs,
                 weights=weights,
+                buffers=tuple(weight for weight in weights if weight in self._buffers),
+                tensors=tensors,
                 scalars=_scalars(args, kwargs),
                 summary=self._summary(outputs),
             )
@@ -243,13 +247,25 @@ def _function_name(func: Any) -> str:
     return normalize_op_name(name)
 
 
+def _number_first(args: tuple) -> bool:
+    return len(args) > 1 and isinstance(args[0], _SCALARS) and isinstance(args[1], torch.Tensor)
+
+
 def _exact(name: str, args: tuple, kwargs: dict) -> str:
-    """Two functions with one name each: ``x[mask]`` picks entries, as ``masked_select`` does, and
-    ``where(mask)`` finds them, as ``nonzero`` does. How many depends on the values; not so for
-    ``x[index]`` and ``where(mask, a, b)``."""
+    """What a call does, where its name does not say it. ``x[mask]`` picks entries, as
+    ``masked_select`` does, and ``where(mask)`` finds them, as ``nonzero`` does: how many depends
+    on the values, not so for ``x[index]`` and ``where(mask, a, b)``. ``x * x`` has one operand,
+    and the only end of ``x.clamp(None, 1)`` is the upper one."""
     if name == "getitem" and any(t.dtype is torch.bool for t in iter_tensors(args[1:])):
         return "masked_select"
-    return "nonzero" if name == "where" and len(args) + len(kwargs) == 1 else name
+    if name == "where" and len(args) + len(kwargs) == 1:
+        return "nonzero"
+    in_place = "_" if name.endswith("_") else ""
+    if name in ("mul", "mul_") and len(args) == 2 and args[0] is args[1]:
+        return "square" + in_place
+    if name.rstrip("_") in ("clamp", "clip") and len(args) > 2 and args[1] is None:
+        return "clamp_max" + in_place
+    return name
 
 
 def _scalars(args: tuple, kwargs: dict) -> dict[str, Any]:

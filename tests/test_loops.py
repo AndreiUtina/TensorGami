@@ -10,11 +10,13 @@ torch = pytest.importorskip("torch")
 import torch.nn.functional as F  # noqa: E402
 from fold_checks import check_loops  # noqa: E402
 from layout_checks import check_scene  # noqa: E402
+from models.handwritten import Net  # noqa: E402
 from torch import nn  # noqa: E402
 
 import tensorgami as tg  # noqa: E402
 from tensorgami.importers.torch import trace  # noqa: E402
 from tensorgami.ir import LOOP, UNROLLED, Graph, RepeatKind  # noqa: E402
+from tensorgami.layout.labels import Labeler  # noqa: E402
 from tensorgami.style import available_styles  # noqa: E402
 from tensorgami.transforms import simplify  # noqa: E402
 from tensorgami.vocabulary import EdgeKind  # noqa: E402
@@ -22,19 +24,6 @@ from tensorgami.vocabulary import EdgeKind  # noqa: E402
 pytestmark = pytest.mark.filterwarnings("ignore::tensorgami.importers.UnclassifiedOpWarning")
 
 LAYERS, TIME, PARALLEL = RepeatKind.LAYERS, RepeatKind.TIME, RepeatKind.PARALLEL
-
-
-class Net(nn.Module):
-    """A network whose ``forward`` is the function ``run(net, *inputs)``."""
-
-    def __init__(self, run, **layers: nn.Module) -> None:
-        super().__init__()
-        self.run = run
-        for name, layer in layers.items():
-            setattr(self, name, layer)
-
-    def forward(self, *inputs):
-        return self.run(self, *inputs)
 
 
 def copies(n: int, make, *args) -> nn.ModuleList:
@@ -160,8 +149,8 @@ def test_a_size_that_differs_between_copies_is_unknown():
     g = drawn(mixture(by_index_add), torch.randn(12, 8))
     (loop,) = [group for group in g.groups if group.count > 1]
     shapes = {n.op: n.output_shapes for n in g.nodes_under(loop.id)}
-    assert shapes["nonzero"] == ((None,), (None,))  # each expert finds a number of its own
-    assert shapes["Linear"] == ((None, 8),) and shapes["mul"] == ((None, 8),)
+    assert shapes["Linear"] == ((None, 8),)  # each expert gets a number of tokens of its own
+    assert shapes["mul"] == ((None, 8),) and shapes["getitem"] == ((None, 1),)
     assert {e.shape for e in g.out_edges(g.inputs[0].id)} == {(12, 8)}
 
 
@@ -199,8 +188,8 @@ def routed(run, choices: list[tuple[int, int]]) -> tuple[Net, torch.Tensor]:
 def test_an_expert_that_does_not_run_does_not_show(used):
     """Nor does the question whether it has to; and it is no gap between the others."""
     g = drawn(*routed(only_those_with_tokens, [(i, 0 if i else 1) for i in (*used, *used[:1])]))
-    assert folds(g) == [(len(used), PARALLEL, ["eq", "masked_select", "Linear", "Linear"])]
-    assert "any" not in {n.op for n in g.nodes}
+    assert folds(g) == [(len(used), PARALLEL, ["masked_select", "Linear", "Linear"])]
+    assert not {"eq", "any"} & {n.op for n in g.nodes}
 
 
 @pytest.mark.parametrize(
@@ -208,7 +197,7 @@ def test_an_expert_that_does_not_run_does_not_show(used):
     [
         ([(0, 1), (1, 2), (2, 3), (3, 0)], [2, 4]),  # two rounds of four experts
         ([(1, 0), (3, 1), (3, 4), (4, 0)], [2, 3]),  # of three: 1, 3, 4 and then 0, 1, 4
-        ([(3, 0), (5, 2), (5, 6)], [2, 3]),  # one round of two, one of three
+        ([(3, 0), (5, 2), (5, 6)], [3]),  # one of three, and one of two: not worth a frame
     ],
 )
 def test_a_mixture_may_run_in_rounds(choices, expected):
@@ -253,7 +242,7 @@ def sums_put_together(net, x):
     [
         (residual_experts, ["add"], "add", ["add"]),  # Σ (x + e(x)): each adds x
         (experts_onto_x, [], "add", ["input", "Linear"]),  # x + Σ e(x): x is added once
-        (sums_put_together, ["add", "add"], "cat", ["add"]),
+        (sums_put_together, ["add"], "cat", ["add"]),
     ],
 )
 def test_what_a_branch_adds_up_is_not_the_sum_of_all(run, inside, end, reads):
@@ -336,6 +325,10 @@ def encoded(net, x):  # a radiance field: what a layer makes, and the place in s
     return torch.cat([net.gate(x), torch.cat([x, *waves], -1)], -1)
 
 
+def name(node):
+    return Labeler().describe(node).label if node.op == "arithmetic" else node.op
+
+
 def between_other_things(net, x):
     total = x + net.gate(x)
     for expert in net.experts:
@@ -346,7 +339,7 @@ def between_other_things(net, x):
 @pytest.mark.parametrize(
     ("run", "sums"),
     [
-        (encoded, [["input", "sin", "cos"], ["Linear", "cat"]]),
+        (encoded, [["input", "sin(c·x)", "cos(c·x)"], ["Linear", "cat"]]),
         (between_other_things, [["input", "Linear"], ["add", "Linear"], ["add", "Linear"]]),
         (lambda net, x: experts_onto_x(net, x) + x, [["input", "Linear"], ["add", "input"]]),
     ],
@@ -357,7 +350,7 @@ def test_what_is_added_before_or_after_a_loop_has_a_box_of_its_own(run, sums):
     g = drawn(net, torch.randn(1, 8))
     assert [(n, kind) for n, kind, _ in folds(g)] == [(4, PARALLEL)]
     boxes = [n.id for n in g.nodes if n.op in ("add", "cat")]
-    assert [[g.node(e.source).op for e in g.in_edges(n)] for n in boxes] == sums
+    assert [[name(g.node(e.source)) for e in g.in_edges(n)] for n in boxes] == sums
 
 
 def row_by_row(net, x):

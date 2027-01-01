@@ -10,6 +10,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
+from figure_checks import check_figure  # noqa: E402
 from fold_checks import check_loops  # noqa: E402
 from layout_checks import check_patches, check_scene  # noqa: E402
 from models.zoo import ZOO  # noqa: E402
@@ -19,6 +20,8 @@ from tensorgami.importers.torch import trace  # noqa: E402
 from tensorgami.ir import LOOP, VOLUME  # noqa: E402
 from tensorgami.layout import Direction, LayoutOptions, layout  # noqa: E402
 from tensorgami.style import load_theme  # noqa: E402
+from tensorgami.transforms import simplify  # noqa: E402
+from tensorgami.vocabulary import OpCategory  # noqa: E402
 
 pytestmark = pytest.mark.filterwarnings("ignore::tensorgami.importers.UnclassifiedOpWarning")
 
@@ -27,6 +30,8 @@ LONGEST = 2000
 
 
 NETWORKS = [name for name in ZOO if not name.endswith("-stages")]
+#: Their operations on graphs and frequencies are still called what PyTorch calls them
+UNNAMED = {"gcn", "fno"}
 
 
 def network(name: str) -> tuple[torch.nn.Module, object]:
@@ -66,8 +71,15 @@ def test_every_network_is_drawn_and_only_true_copies_fold(name):
 
 
 @pytest.mark.parametrize("name", NETWORKS)
-def test_loops_are_folded_true_to_the_network(name):
-    check_loops(trace(*network(name)))
+def test_figures_are_true_to_the_network(name):
+    """Though they fold its loops and hide its bookkeeping. And few boxes of a figure are just
+    some operation, which says nothing about the network."""
+    graph = trace(*network(name))
+    check_loops(graph)
+    check_figure(graph, simplify(graph, fold_layers=False, fold_time=False))
+    shown = simplify(graph).nodes
+    unnamed = sum(n.category is OpCategory.OTHER for n in shown) / len(shown)
+    assert unnamed <= 0.2 or name in UNNAMED
 
 
 @pytest.mark.parametrize("name", NETWORKS)
@@ -78,4 +90,4 @@ def test_every_network_fits_the_width_of_a_page(name):
         fig = drawn(name, width="7in", level="auto")
     check_scene(fig.scene, fig.graph, fig.style)
     check_patches(fig.scene, fig.style)
-    assert fig.inches[0] == 7.0 and fig.inches[1] <= 9.0
+    assert fig.inches[0] == 7.0 and fig.inches[1] <= 9.0 + 1e-9

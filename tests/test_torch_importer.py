@@ -13,10 +13,13 @@ nn = torch.nn
 
 from models import REFERENCE  # noqa: E402
 from models.convlstm import ConvLSTMCell, ConvLSTMForecaster  # noqa: E402
+from models.handwritten import Moments, Net, Prediction, Result, Returns  # noqa: E402
 
 from tensorgami.importers import ImporterError, UnclassifiedOpWarning  # noqa: E402
 from tensorgami.importers.torch import TorchImporter, trace  # noqa: E402
-from tensorgami.ir import GraphValidator, from_json, to_json  # noqa: E402
+from tensorgami.importers.torch.nested import labelled  # noqa: E402
+from tensorgami.ir import GraphValidator, NumberType, from_json, to_json  # noqa: E402
+from tensorgami.ir.formula import OPERANDS, WEIGHT  # noqa: E402
 from tensorgami.vocabulary import EdgeKind, OpCategory  # noqa: E402
 
 
@@ -238,6 +241,130 @@ def test_keyword_inputs_use_their_names():
     g = trace(Scaled(), {"x": torch.randn(1, 4), "scale": torch.randn(1, 2)})
     assert [n.label for n in g.inputs] == ["x", "scale"]
     assert ops(g, "mul")[0].category is OpCategory.MERGE  # two tensors: a merge
+
+
+@pytest.mark.parametrize(
+    ("pack", "names"),
+    [
+        (lambda a, b: (a, b), ["output 0", "output 1"]),
+        (lambda a, b: [a, None], ["output"]),
+        (lambda a, b: {"logits": a, "hidden": [b]}, ["logits", "hidden"]),
+        (Result, ["logits", "hidden"]),  # a data class, as in transformers
+        (Moments, ["mean", "variance"]),  # a named tuple
+        (torch.distributions.Normal, ["loc", "scale"]),
+        (lambda a, b: Prediction(logits=a, name="x", _cache=b), ["logits"]),
+        (lambda a, b: Prediction(_store={"x": a, "y": b}), ["x", "y"]),
+        (lambda a, b: (a, Prediction(cache=b)), ["output"]),  # a result, and something else
+    ],
+)
+@pytest.mark.filterwarnings("error::tensorgami.importers.UnclassifiedOpWarning")
+def test_outputs_are_found_in_any_container(pack, names):
+    graph = trace(Returns(pack), torch.randn(2, 32))
+    assert [n.label for n in graph.outputs] == names
+    assert all(graph.in_edges(n.id) for n in graph.outputs)
+
+
+def test_of_an_object_that_goes_in_only_what_is_read_is_an_input():
+    """A graph brings its labels along, too."""
+    data = Prediction(x=torch.randn(4, 8), edges=torch.tensor([[0, 1], [2, 3]]), y=torch.ones(4))
+    net = Net(lambda net, data: net.a(data.x)[data.edges[0]], a=nn.Linear(8, 8))
+    graph = trace(net, data)
+    assert [n.label for n in graph.inputs] == ["x", "edges"]
+
+
+def test_objects_that_refer_to_each_other_are_searched_once():
+    web = [Prediction() for _ in range(200)]
+    for thing in web:
+        thing.others = web
+    web[7].logits = torch.ones(2)
+    assert [name for name, _ in labelled(web, "output", objects=True)] == ["logits"]
+
+
+def test_the_order_of_the_operands_is_kept():
+    """``1 - x`` is not ``x - 1``, and ``2 ** x`` no square."""
+
+    def run(net, x):
+        by_numbers = 1 - x, x - 1, 2 / x, 2**x, torch.pow(2, x), 7 // x, 1 + x
+        return *by_numbers, net.w - x, x - net.w, net.w * x, x * x, x.clamp(None, 1)
+
+    graph = trace(Net(run, w=nn.Parameter(torch.ones(3))), torch.rand(2, 3) + 1)
+    found = [(n.op, *n.params.get("args", ()), *n.params.get("weights", ())) for n in graph.nodes]
+    assert found[1:-12] == [
+        ("rsub", 1),
+        ("sub", 1),
+        ("rdiv", 2),
+        ("rpow", 2),
+        ("rpow", 2),
+        ("rfloor_divide", 7),
+        ("add", 1),
+        ("rsub", "w"),
+        ("sub", "w"),
+        ("mul", "w"),
+        ("square",),
+        ("clamp_max", 1),
+    ]
+
+
+def test_weights_put_beside_a_tensor_keep_their_place():
+    """And a buffer, which is not trained, is told from a weight."""
+
+    def run(net, x):
+        return torch.cat([net.token, x, net.table]), torch.maximum(x, net.token)
+
+    net = Net(run, token=nn.Parameter(torch.ones(1, 3)))
+    net.register_buffer("table", torch.ones(1, 3))
+    graph = trace(net, torch.randn(1, 3))
+    (cat,) = ops(graph, "cat")
+    assert cat.params[OPERANDS] == ((WEIGHT, "token"), None, (WEIGHT, "table"))
+    assert cat.params["weights"] == ("token", "table") and cat.params["buffers"] == ("table",)
+    assert "buffers" not in ops(graph, "maximum")[0].params
+
+
+def test_a_tensor_that_is_only_a_pattern_is_not_read():
+    """``x.expand_as(y)`` takes the shape of ``y``, but none of its numbers."""
+    net = Net(lambda net, x, y: (x.expand_as(y), x.type_as(y), x.reshape_as(x)))
+    graph = trace(net, (torch.randn(1, 3), torch.randn(4, 3)))
+    x = graph.inputs[0].id
+    reads = {n.op: [e.source for e in graph.in_edges(n.id)] for n in graph.nodes[2:-3]}
+    assert reads == {"expand_as": [x], "type_as": [x], "reshape_as": [x]}
+
+
+def test_a_table_read_at_an_index_is_an_embedding():
+    """But a tensor whose entries a buffer puts in another order is not."""
+
+    def run(net, x, ids):
+        return net.table[ids], net.table.gather(0, ids), net.table[:2], x[net.order]
+
+    net = Net(run, table=nn.Parameter(torch.ones(4)))
+    net.register_buffer("order", torch.tensor([1, 0]))
+    graph = trace(net, (torch.randn(2), torch.tensor([3, 1])))
+    assert [(n.op, n.category) for n in graph.nodes[2:-4]] == [
+        ("getitem", OpCategory.EMBEDDING),
+        ("gather", OpCategory.EMBEDDING),
+        ("getitem", OpCategory.RESHAPE),
+        ("getitem", OpCategory.RESHAPE),
+    ]
+
+
+def test_a_trace_knows_what_the_numbers_are():
+    """So that a figure can tell a mask or an index from data."""
+    net = Net(lambda net, x, ids: (x > 0, x.max(-1), x.double() + ids, torch.fft.fft(x)))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UnclassifiedOpWarning)
+        graph = trace(net, (torch.randn(2, 3), torch.ones(3, dtype=torch.long)))
+    made = [n for n in graph.nodes if not n.is_output]
+    assert [(n.op, [str(n.type_of(k)) for k in range(len(n.output_shapes))]) for n in made] == [
+        ("input", ["float"]),
+        ("input", ["int"]),
+        ("gt", ["bool"]),
+        ("max", ["float", "int"]),
+        ("double", ["float"]),
+        ("add", ["float"]),
+        ("fft_fft", ["complex"]),
+    ]
+    assert graph.inputs[0].output_types == ()  # decimals: nothing to say
+    back = from_json(to_json(graph))
+    assert back == graph and back.inputs[1].type_of(0) is NumberType.INT
 
 
 def test_bare_leaf_module_and_in_place_ops():
