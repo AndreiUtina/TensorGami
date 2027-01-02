@@ -15,8 +15,8 @@ from layout_checks import check_scene  # noqa: E402
 from tensorgami.style import available_styles  # noqa: E402
 from tensorgami.vocabulary import EdgeKind  # noqa: E402
 
-#: the FFTs of the Fourier operator have no category of their own yet
-pytestmark = pytest.mark.filterwarnings("ignore::tensorgami.importers.UnclassifiedOpWarning")
+#: no figure here has an operation that Tensorgami does not know
+pytestmark = pytest.mark.filterwarnings("error::tensorgami.importers.UnclassifiedOpWarning")
 
 GALLERY = Path(__file__).parents[1] / "docs" / "gallery"
 

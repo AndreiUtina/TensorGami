@@ -33,6 +33,7 @@ def to_dict(graph: Graph) -> dict[str, Any]:
                 "count": g.count,
                 **({"repeat": g.repeat.value} if g.repeat else {}),
                 **({"folded": [list(ids) for ids in g.folded]} if g.folded else {}),
+                **({"open": True} if g.open else {}),
             }
             for g in graph.groups
         ],
@@ -92,6 +93,7 @@ def from_dict(data: Mapping[str, Any], *, validate: bool = True) -> Graph:
                     count=g.get("count", 1),
                     repeat=RepeatKind(g["repeat"]) if g.get("repeat") else None,
                     folded=tuple(tuple(ids) for ids in g.get("folded", ())),
+                    open=g.get("open", False),
                 )
                 for g in data["groups"]
             ),

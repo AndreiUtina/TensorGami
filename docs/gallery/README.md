@@ -4,10 +4,10 @@ Every figure on this page is drawn **automatically** from a PyTorch model with `
 model is traced, simplified to the chosen level and laid out; nothing is positioned by hand.
 The models are the small reference implementations in [`tests/models/`](../../tests/models/),
 one per family (CNN, LSTM, ConvLSTM, cGAN, VAE, Transformer, pix2pix) and two with loops in their
-code (a mixture of experts, a Fourier neural operator), and AlexNet from
-[`examples/alexnet.py`](../../examples/alexnet.py). Every figure exists in each built-in
-style: `default` on this page, [`origami/`](origami/) and [`origami-extended/`](origami-extended/)
-below.
+code (a mixture of experts, a Fourier neural operator), and the networks of
+[`examples/`](../../examples/) (AlexNet, ResNet-18, a graph network). Every figure exists in each
+built-in style: `default` on this page, [`origami/`](origami/) and
+[`origami-extended/`](origami-extended/) below.
 
 **Accepted by tests (roadmap step 12).** [`tests/test_gallery.py`](../../tests/test_gallery.py)
 redraws every figure in every style and checks that it
@@ -130,6 +130,27 @@ its own. A frame without one holds a single pass, marked ×4:
 ![Fourier neural operator](fourier-operator.svg)
 
 If each pass runs the same layers again, as in the ConvLSTM above, the badge says "×3 steps".
+
+## A category of your own: message passing
+
+From [`examples/graph_network.py`](../../examples/graph_network.py): a graph network that reads
+molecules. What `forward` does to the atoms has names for people: `atoms[source]` selects,
+`index_add` aggregates. Tensorgami has no colour for the messages of a graph network, so the
+example adds one, with a name for the legend, and nothing in Tensorgami changes:
+
+```python
+tg.register_category("message passing", color="#0dcfff")
+tg.draw(network, molecules, overrides={"index_add": {"category": "message passing"}})
+```
+
+![Graph network](graph-network.svg)
+
+A module can have the new category as well. It is one box then, as attention blocks are:
+
+![Graph network, each layer one box](graph-network-layers.svg)
+
+One colour does for every style: the fill is as light, and the outline as strong, as the style has
+them for its own categories. [Etching](etching/graph-network.svg) gives it a texture instead.
 
 ## AlexNet
 

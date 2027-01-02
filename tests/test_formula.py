@@ -139,12 +139,19 @@ def operation(op: str, inputs: int = 1, **params) -> str | None:
         (operation("norm", p="fro"), "norm(x)"),
         (operation("mul", weights=("blocks.0.scale",)), "scale·x"),
         (operation("sub", **{OPERANDS: (c, None)}), "c − x"),
+        (operation("lerp", 2, args=(0.5,)), "x + 0.5·(y − x)"),
+        (operation("lerp", 3), "x + (y − x)·z"),
+        (operation("addcmul", 3), "x + y·z"),
+        (operation("addcdiv", 3, value=0.1), "x + 0.1·y / z"),
+        (operation("addcmul", **{OPERANDS: (("weight", "b"), ("weight", "a"), None)}), "b + a·x"),
+        (operation("exp2"), "2^{x}"),
         # where the trace does not say enough there is none
         (operation("clamp"), None),  # between two tensors
         (operation("mul", 2, args=(3,)), None),
         (operation("mul", args=(3,), out="?"), None),
         (operation("sub", **{OPERANDS: ()}), None),
-        (operation("lerp", 2, args=(0.5,)), None),
+        (operation("lerp", 3, args=(0.5,)), None),
+        (operation("addcmul", 2, weights=("scale",)), None),  # which of the three is it?
     ],
 )
 def test_what_an_operation_computes(found, text):

@@ -21,7 +21,7 @@ from tensorgami.style import (
 )
 from tensorgami.style.variants import DARK_BACKGROUND
 from tensorgami.transforms import simplify
-from tensorgami.vocabulary import OpCategory
+from tensorgami.vocabulary import FOURIER, OpCategory
 
 COMBINATIONS = [["dark"], ["greyscale"], ["dark", "greyscale"]]
 
@@ -66,11 +66,13 @@ def test_greyscale_has_no_colour_and_keeps_wires_apart(style):
 
 def test_greyscale_spreads_the_category_fills_in_their_order():
     light, grey = load_style("default"), load_style("default", "greyscale")
-    coloured = [c for c, s in light.nodes.items() if s.fill.chroma >= 10]
+    coloured = [c for c, s in light.nodes.items() if s.fill.chroma >= 10 and c != FOURIER]
     by_light = sorted(coloured, key=lambda c: light.nodes[c].fill.relative_luminance)
     levels = [grey.nodes[c].fill.r for c in by_light]
     assert levels == sorted(levels) and len(set(levels)) == len(levels)
     assert levels[-1] - levels[0] >= 80  # much further apart than the pastels' own greys
+    added = grey.nodes[FOURIER].fill.r  # one that is no part of the style stands between two
+    assert min(abs(added - level) for level in levels) >= 4
 
 
 def test_unknown_variants_are_named():

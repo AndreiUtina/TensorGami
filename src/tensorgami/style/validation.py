@@ -12,8 +12,9 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from tensorgami.style.color import Color
-from tensorgami.style.glyphs import TextRole
+from tensorgami.style.glyphs import NodeStyle, TextRole
 from tensorgami.style.theme import Theme, ThemeError
+from tensorgami.vocabulary import OpCategory, is_registered
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,7 +81,9 @@ class GraphicContrastRule:
 
 @dataclass(frozen=True)
 class DistinctCategoriesRule:
-    """Chromatic categories must be told apart by fill and by stroke (CIE76 ΔE)."""
+    """Chromatic categories must be told apart by fill and by stroke (CIE76 ΔE). Those that somebody
+    added may have any colour: :func:`~tensorgami.style.categories.lookalikes` tells which are hard
+    to tell apart in a figure."""
 
     min_fill_delta: float = 10.0
     min_stroke_delta: float = 15.0
@@ -88,17 +91,21 @@ class DistinctCategoriesRule:
     name: str = "distinct-categories"
 
     def check(self, theme: Theme) -> Iterable[Issue]:
-        chromatic = [
-            (c, s) for c, s in theme.nodes.items() if s.stroke.chroma >= self.chroma_threshold
-        ]
-        for (a, sa), (b, sb) in itertools.combinations(chromatic, 2):
-            fill_d, stroke_d = sa.fill.delta_e(sb.fill), sa.stroke.delta_e(sb.stroke)
-            if fill_d < self.min_fill_delta:
-                yield Issue(self.name, f"fills of '{a}' and '{b}' too similar (ΔE {fill_d:.1f})")
-            if stroke_d < self.min_stroke_delta:
-                yield Issue(
-                    self.name, f"strokes of '{a}' and '{b}' too similar (ΔE {stroke_d:.1f})"
-                )
+        own = [(c, s) for c, s in theme.nodes.items() if not is_registered(c)]
+        for one, other in itertools.combinations(own, 2):
+            yield from self.compare(one, other)
+
+    def compare(
+        self, one: tuple[OpCategory, NodeStyle], other: tuple[OpCategory, NodeStyle]
+    ) -> Iterable[Issue]:
+        (a, sa), (b, sb) = one, other
+        if min(sa.stroke.chroma, sb.stroke.chroma) < self.chroma_threshold:
+            return
+        fill_d, stroke_d = sa.fill.delta_e(sb.fill), sa.stroke.delta_e(sb.stroke)
+        if fill_d < self.min_fill_delta:
+            yield Issue(self.name, f"fills of '{a}' and '{b}' too similar (ΔE {fill_d:.1f})")
+        if stroke_d < self.min_stroke_delta:
+            yield Issue(self.name, f"strokes of '{a}' and '{b}' too similar (ΔE {stroke_d:.1f})")
 
 
 @dataclass(frozen=True)

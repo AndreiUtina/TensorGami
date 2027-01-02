@@ -24,15 +24,15 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from types import MappingProxyType
 from typing import NamedTuple
 
-from tensorgami.ir import CAPTION, RUN, Edge, Graph, Node, ParamValue
+from tensorgami.ir import CAPTION, KEPT, RUN, Edge, Graph, Node, ParamValue
 from tensorgami.ir.formula import (
     FORMULA,
     FUNCTIONS,
     INPUT,
     JOINED,
     LONGEST,
+    MIXING,
     PART,
-    REDUCTIONS,
     WEIGHT,
     Formula,
     X,
@@ -52,7 +52,16 @@ from tensorgami.ir.formula import (
     tensors,
     weight_name,
 )
-from tensorgami.transforms.base import COLLECTS, FROM_ZERO, numbers_in, read_in, rebuild, ways
+from tensorgami.transforms.base import (
+    FROM_ZERO,
+    PASS,
+    numbers_in,
+    read_in,
+    rebuild,
+    reordered,
+    slots_of,
+    ways,
+)
 from tensorgami.transforms.cleanup import UNCHANGED, FoldIntoPrevious
 from tensorgami.vocabulary import EdgeKind, OpCategory
 
@@ -62,13 +71,13 @@ LARGEST = 60
 #: So many tensors may be reduced to one, and so many added by one ``+``
 REDUCED, ADDED = 3, 6
 
-COMMUTES = frozenset({"add", "mul", "maximum", "minimum", "max", "min", "eq", "ne"})
 SPLITS = frozenset({"chunk", "split", "unbind"})
 SLICES = frozenset({"getitem", "masked_select", "select", "narrow"})
 #: What may happen to a tensor on its way without a word in the formula
 UNSAID = UNCHANGED | {"pad"}
-#: Functions of each number on its own: a run with one of these is an activation
-CURVED = (FUNCTIONS - REDUCTIONS - {"cumsum", "cumprod", "argmax", "argmin"}) | {"clamp"}
+#: Functions of each number on its own: a run with one of these is an activation, but for some that
+#: only look at the number
+CURVED = (FUNCTIONS - MIXING - {"angle", "conj", "isnan", "isinf", "isfinite"}) | {"clamp"}
 
 Nodes = frozenset[str]
 Slot = tuple[Edge, ...]  # what brings an operand
@@ -151,7 +160,10 @@ def _named(
     nodes = []
     rank: dict[str, dict[tuple, int]] = {}  # box → the number of what each of its edges brings
     for n in graph.nodes:
-        if FORMULA in n.params and (tensors := read.get(n.id)):
+        tensors = read.get(n.id, [])
+        if any(len(tensor) > 1 for tensor in tensors):  # with what a loop begins, then its state
+            rank[n.id] = {end: k for k, tensor in enumerate(tensors) for end in tensor}
+        if FORMULA in n.params and tensors:
             order = _oldest_first(tensors, place)
             params = {**n.params, FORMULA: renumbered(n.params[FORMULA], order)}
             if n.category is C.MERGE and _is_said_by_symbol(params[FORMULA]):
@@ -160,16 +172,8 @@ def _named(
                 rank[n.id] = {end: k for k, i in enumerate(order) for end in tensors[i]}
             n = dataclasses.replace(n, params=params)
         nodes.append(n)
-    edges = list(graph.edges)
-    slots: dict[str, list[int]] = defaultdict(list)
-    for i, e in enumerate(edges):
-        if e.target in rank:
-            slots[e.target].append(i)
-    for places in slots.values():
-        ordered = sorted((edges[i] for i in places), key=lambda e: rank[e.target][_end(e)])
-        for i, e in zip(places, ordered, strict=True):
-            edges[i] = e
-    return rebuild(graph, nodes=nodes, edges=edges)
+    ranks = [rank[e.target][_end(e)] if e.target in rank else 0 for e in graph.edges]
+    return rebuild(graph, nodes=nodes, edges=reordered(graph.edges, ranks))
 
 
 def _is_said_by_symbol(formula: Formula) -> bool:
@@ -187,43 +191,30 @@ def _is_said_by_symbol(formula: Formula) -> bool:
 
 
 def _slots(graph: Graph, node: Node) -> list[Slot] | None:
-    """The edges that bring each operand: one, or two where a loop starts from one tensor and goes
-    on with its own. None if the trace does not say which is which: the first pass of a loop may
-    have read a constant where the others go on, and then the order of the edges means
-    nothing."""
-    edges = graph.in_edges(node.id)
-    states = sum(e.kind is EdgeKind.STATE for e in edges)
+    """The edges that bring each operand (:func:`~.base.slots_of`), if the trace says so."""
     taken = (None,) if node.op in SPLITS and not node.module else operands(node)
-    if taken is None or COLLECTS in node.params:
+    if taken is None:
         return None
-    wanted = taken.count(None)
-    if len(edges) == 1 < wanted:  # all from one tensor
-        return _read_again(graph, node, edges[0], wanted)
-    if len(edges) == wanted:
-        ordered = not states or wanted == 1
-        alike = _op(node) in COMMUTES and "alpha" not in node.params
-        return [(e,) for e in edges] if ordered or alike else None
-    return [tuple(edges)] if (wanted, len(edges), states) == (1, 2, 1) else None
+    slots = slots_of(graph, node, taken.count(None))
+    if not slots or len(slots) == len({*slots}):
+        return slots
+    return _read_again(slots[0], len(slots))
 
 
-def _read_again(graph: Graph, node: Node, edge: Edge, times: int) -> list[Slot] | None:
-    """The operands of ``x + x``, or of ``x[1:] − x[:-1]``. (But one edge may also bring what all
-    the copies in a frame ×N make, and beside a sum that starts from zero there is no other.)"""
-    source = graph.node(edge.source)
-    around = {g.id for g in graph.ancestors(node.group)} | {node.group}
-    beside = [graph.group(source.group), *graph.ancestors(source.group)]
-    many = any(g.count > 1 and g.id not in around for g in beside)
-    found = ways(edge)
-    if len(found) == 1 and not many:
-        found *= times
-    if len(found) != times or edge.kind is EdgeKind.STATE or FROM_ZERO in node.params:
+def _read_again(slot: Slot, times: int) -> list[Slot] | None:
+    """The operands of ``x + x``, or of ``x[1:] − x[:-1]``: each reads one tensor in its way."""
+    found = [ways(e) * times if len(ways(e)) == 1 else ways(e) for e in slot]
+    if any(len(each) != times for each in found):
         return None
-    return [(read_in(edge, [way]),) for way in found]
+    return [
+        tuple(read_in(e, [way]) for e, way in zip(slot, each, strict=True))
+        for each in zip(*found, strict=True)
+    ]
 
 
-def _changes(edge: Edge) -> tuple[ParamValue, ...]:
+def _changes(edge: Edge, unsaid: frozenset[str] = UNSAID) -> tuple[ParamValue, ...]:
     """What happens to a tensor on its way that a formula has to say: a slice, a transpose."""
-    return tuple(step for step in edge.through if step[0] not in UNSAID)
+    return tuple(step for step in edge.through if step[0] not in unsaid)
 
 
 def _end(edge: Edge) -> tuple[str, int, EdgeKind]:
@@ -235,18 +226,34 @@ def _tensor(slot: Slot) -> Tensor:
     return tuple(map(_end, slot))
 
 
+def _is_clear(slots: Iterable[Slot]) -> bool:
+    """Would each wire into one box for all these bring one tensor? What several passes of a folded
+    loop make comes by the same wire, and so does a state that begins with something else here than
+    there."""
+    brought: dict[tuple, set] = defaultdict(set)
+    for slot in slots:
+        made_in = tuple(step for step in slot[-1].through if step[0] == PASS)
+        brought[_end(slot[-1])].add((_tensor(slot), made_in))
+    return all(len(tensors) == 1 for tensors in brought.values())
+
+
 def _names(slots: list[Slot]) -> dict[Slot, Formula] | None:
     """What a formula calls each operand: the k-th tensor, or a part of it if that is read in
-    several slices. None if it is read in ways that no formula can say."""
+    several slices. None if it is read in ways that no formula can say, such as with zeros around
+    it here and there."""
+
+    def way_of(slot: Slot) -> tuple:
+        return tuple(_changes(e, UNCHANGED) for e in slot)
+
     seen: dict[Tensor, list[tuple]] = {}  # each tensor → the ways it is read
     for slot in slots:
         found = seen.setdefault(_tensor(slot), [])
-        if (way := tuple(map(_changes, slot))) not in found:
+        if (way := way_of(slot)) not in found:
             found.append(way)
     names: dict[Slot, Formula] = {}
     for slot in slots:
         k, found = list(seen).index(_tensor(slot)), seen[_tensor(slot)]
-        way = tuple(map(_changes, slot))
+        way = way_of(slot)
         slices = [w for w in found if any(step[0] in SLICES for steps in w for step in steps)]
         if len(found) == 1 or not any(way):
             names[slot] = INPUT, k
@@ -284,7 +291,8 @@ class _Finder:
         self.alone: dict[str, Formula] = {}  # what each operation computes, but for its steps
         for n in graph.nodes:
             slots = _slots(graph, n) if n.op in SPLITS or is_arithmetic(n) else None
-            if slots is None or n.label or n.count > 1 or FROM_ZERO in n.params:
+            alone = n.label or n.count > 1 or {FROM_ZERO, KEPT} & {*n.params}
+            if slots is None or alone:
                 continue
             self.slots[n.id] = slots
             formula = formula_of(n, [(INPUT, k) for k in range(len(slots))])
@@ -326,7 +334,8 @@ class _Finder:
                 ):
                     run |= {n.id}
                     waiting.add(n.id)
-                    yield run
+                    if _is_clear(self._outside(run)):
+                        yield run
 
     # ------------------------------------------------------------------ functions
 
@@ -477,29 +486,34 @@ def _with_steps(formula: Formula, node: Node) -> tuple[Formula, tuple[ParamValue
 
 
 def _box(graph: Graph, end: Node, run: _Run) -> Node:
-    ids = tuple(n.id for n in graph.nodes if n.id in run.nodes)
-    params: dict[str, ParamValue] = {RUN: ids}
+    nodes = [n for n in graph.nodes if n.id in run.nodes]
+    params: dict[str, ParamValue] = {RUN: tuple(one for n in nodes for one in _stands_for(n))}
     if run.formula is not None and not (run.adds and is_plain_sum(run.formula)):
         params[FORMULA] = run.formula
     folded = end.params.get("folded", ())
     if run.adds:
         if folded:
             params["folded"] = folded
-        several = sum(graph.node(n).category is C.MERGE for n in ids) > 1
+        several = sum(n.category is C.MERGE for n in nodes) > 1
         return dataclasses.replace(end, op="add" if several else end.op, params=params)
     label = ""
     if run.formula is None or length(run.formula) > LONGEST:
-        label, params[CAPTION] = _in_short([n for n in graph.nodes if n.id in run.nodes])
+        label, params[CAPTION] = _in_short(nodes)
     elif left := _with_steps(X, end)[1]:
         params["folded"] = left
     if run.tensors:
         category = _category(graph, end, run)
     else:
         category = C.TENSOR
-        weights = [w for n in ids for w in graph.node(n).params.get("weights", ())]
+        weights = [w for n in nodes for w in n.params.get("weights", ())]
         if label and weights:
             label, params[CAPTION] = names(list(dict.fromkeys(weights))), label
     return dataclasses.replace(end, op="arithmetic", category=category, label=label, params=params)
+
+
+def _stands_for(node: Node) -> tuple[str, ...]:
+    """The operations of the trace: a ``‖`` may be several writes."""
+    return node.params.get(RUN, (node.id,))
 
 
 def _in_short(nodes: Iterable[Node]) -> tuple[str, str]:
@@ -509,7 +523,7 @@ def _in_short(nodes: Iterable[Node]) -> tuple[str, str]:
     for n in nodes:
         own = formula_of(n, [X] * (operands(n) or ()).count(None))
         steps = [own, *n.params.get("folded", ())]
-        count += len(steps) - (n.category is C.TENSOR)
+        count += len(_stands_for(n)) + len(steps) - 1 - (n.category is C.TENSOR)
         for step in steps:
             if isinstance(step, str):
                 functions.append(function(step) or step)

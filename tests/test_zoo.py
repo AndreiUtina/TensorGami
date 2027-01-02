@@ -11,7 +11,7 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from figure_checks import check_figure  # noqa: E402
-from fold_checks import check_loops  # noqa: E402
+from fold_checks import check_copies, check_loops  # noqa: E402
 from layout_checks import check_patches, check_scene  # noqa: E402
 from models.zoo import ZOO  # noqa: E402
 
@@ -30,8 +30,8 @@ LONGEST = 2000
 
 
 NETWORKS = [name for name in ZOO if not name.endswith("-stages")]
-#: Their operations on graphs and frequencies are still called what PyTorch calls them
-UNNAMED = {"gcn", "fno"}
+#: Graphs and frequencies are all that they are about: no box of theirs is just some operation
+NAMED = {"gcn", "fno"}
 
 
 def network(name: str) -> tuple[torch.nn.Module, object]:
@@ -76,10 +76,11 @@ def test_figures_are_true_to_the_network(name):
     some operation, which says nothing about the network."""
     graph = trace(*network(name))
     check_loops(graph)
+    check_copies(graph)
     check_figure(graph, simplify(graph, fold_layers=False, fold_time=False))
     shown = simplify(graph).nodes
     unnamed = sum(n.category is OpCategory.OTHER for n in shown) / len(shown)
-    assert unnamed <= 0.2 or name in UNNAMED
+    assert unnamed <= (0 if name in NAMED else 0.2)
 
 
 @pytest.mark.parametrize("name", NETWORKS)

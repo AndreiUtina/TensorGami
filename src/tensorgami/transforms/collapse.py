@@ -11,9 +11,16 @@ from functools import partial
 
 from tensorgami.ir import LOOP, MODELS, Edge, Graph, Group, Node
 from tensorgami.transforms.base import collapse, summary_node
-from tensorgami.vocabulary import EdgeKind, OpCategory
+from tensorgami.vocabulary import (
+    EdgeKind,
+    OpCategory,
+    is_registered,
+    known_categories,
+    registered_categories,
+)
 
-#: Categories that describe *what a block computes* (used to colour a collapsed block).
+#: Categories that describe *what a block computes* (used to colour a collapsed block). Those that
+#: were added do so as well.
 _COMPUTE = frozenset(
     {
         OpCategory.CONV,
@@ -32,11 +39,11 @@ def content_category(graph: Graph, group_id: str) -> OpCategory:
     of convolutions and pooling → convolution); ``module`` when there is no clear majority."""
     counts: dict[OpCategory, int] = {}
     for n in graph.nodes_under(group_id):
-        if n.category in _COMPUTE:
+        if n.category in _COMPUTE or is_registered(n.category):
             counts[n.category] = counts.get(n.category, 0) + 1
     if not counts:
         return OpCategory.MODULE
-    top = max(counts, key=lambda c: (counts[c], -list(OpCategory).index(c)))
+    top = max(counts, key=lambda c: (counts[c], -known_categories().index(c)))
     return top if counts[top] * 2 > sum(counts.values()) else OpCategory.MODULE
 
 
@@ -65,13 +72,13 @@ def _collapse_groups(graph: Graph, targets: list[Group]) -> Graph:
         if len(members) <= 1 and not graph.children(g.id):
             continue  # already a single operation
         units[g.id] = (members, partial(_group_summary, graph, g, len(members)))
-        back.update(_to_the_next_pass(graph, g, members))
+        back.update(to_the_next_pass(graph, g, members))
     if not units and not removed:
         return graph
     return collapse(graph, units, removed_groups=removed, back=back)
 
 
-def _to_the_next_pass(graph: Graph, g: Group, members: set[str]) -> list[Edge]:
+def to_the_next_pass(graph: Graph, g: Group, members: set[str]) -> list[Edge]:
     """The arrows from a module back to itself in the next pass of a loop that it is, or stands
     in: they still tell something when it is closed. Those of the loops inside it do not."""
     loops = [{n} for n in members if graph.node(n).count > 1]
@@ -115,17 +122,22 @@ def _outermost(graph: Graph, selected: Callable[[Group], bool]) -> list[Group]:
 
 class CollapseCells:
     """Custom recurrent cells and attention modules become one node per invocation: at the
-    layer level a ConvLSTM cell is a layer, not twelve gate operations."""
+    layer level a ConvLSTM cell is a layer, not twelve gate operations. So does a module to which
+    the user gave a category of their own: that is a name for the whole. One that the user wants
+    to look into (``Group.open``) stays as it is."""
 
     name = "collapse-cells"
 
-    def __init__(
-        self, categories: Iterable[OpCategory] = (OpCategory.RECURRENT, OpCategory.ATTENTION)
-    ) -> None:
+    def __init__(self, categories: Iterable[OpCategory] | None = None) -> None:
+        if categories is None:
+            categories = OpCategory.RECURRENT, OpCategory.ATTENTION, *registered_categories()
         self.categories = frozenset(categories)
 
+    def closes(self, group: Group) -> bool:
+        return group.category in self.categories and not group.open
+
     def apply(self, graph: Graph) -> Graph:
-        return _collapse_groups(graph, _outermost(graph, lambda g: g.category in self.categories))
+        return _collapse_groups(graph, _outermost(graph, self.closes))
 
 
 class CollapseGroups:
@@ -163,7 +175,7 @@ class CollapseToSystem:
                 "<model>",
                 exits,
                 op=root.type_name,
-                category=OpCategory.MODULE,
+                category=root.category or OpCategory.MODULE,
                 group=root.id,
                 label=root.label,
                 size=len(members),

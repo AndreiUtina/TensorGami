@@ -137,6 +137,12 @@
       <polyline points="438.5,140 434,156" fill="none" stroke="#cf897f" stroke-width="0.64" stroke-linejoin="round"/>
       <rect x="414" y="140" width="30" height="16" fill="none" stroke="#b54a3a" stroke-width="0.8" stroke-linejoin="round"/>
     </g>
+    <g class="tg-node tg-fourier" data-id="legend:17:fourier">
+      <polygon points="414,164 438.5,164 434,180 414,180" fill="#dbecb2" fill-opacity="0.92"/>
+      <polygon points="438.5,164 444,164 444,180 434,180" fill="#c9d9a4" fill-opacity="0.92"/>
+      <polyline points="438.5,164 434,180" fill="none" stroke="#9cb366" stroke-width="0.64" stroke-linejoin="round"/>
+      <rect x="414" y="164" width="30" height="16" fill="none" stroke="#668a14" stroke-width="0.8" stroke-linejoin="round"/>
+    </g>
     <g class="tg-node tg-conv" data-id="op">
       <polygon points="28,270 146.5,270 142,318 28,318" fill="#cfe3f6" fill-opacity="0.92"/>
       <polygon points="146.5,270 152,270 152,318 142,318" fill="#bed1e2" fill-opacity="0.92"/>
@@ -237,6 +243,7 @@
     <text x="452" y="103.5" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#374151">Embedding</text>
     <text x="452" y="127.5" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#374151">Sampling / noise</text>
     <text x="452" y="151.5" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#374151">Loss / objective</text>
+    <text x="452" y="175.5" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#374151">Fourier transform</text>
     <text x="24" y="227.15" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" font-weight="600" fill="#5b616b">SHAPES — OUTLINE ENCODES THE KIND OF ELEMENT</text>
     <text x="90" y="369.68" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="10.5" font-style="italic" text-anchor="middle" fill="#5b616b">operation / layer</text>
     <text x="240" y="369.68" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="10.5" font-style="italic" text-anchor="middle" fill="#5b616b">data (I/O, tensor)</text>

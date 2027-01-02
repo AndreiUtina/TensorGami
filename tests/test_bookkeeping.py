@@ -15,6 +15,7 @@ import pytest
 torch = pytest.importorskip("torch")
 import torch.nn.functional as F  # noqa: E402
 from figure_checks import check_figure  # noqa: E402
+from figure_texts import boxes, drawn, own, says, weight, words  # noqa: E402
 from formula_reader import Unreadable, compute  # noqa: E402
 from models import REFERENCE  # noqa: E402
 from models.handwritten import HANDWRITTEN, Net  # noqa: E402
@@ -23,42 +24,9 @@ from random_choices import Choices  # noqa: E402
 from torch import nn  # noqa: E402
 
 from tensorgami.importers.torch import trace  # noqa: E402
-from tensorgami.ir import Graph, Node  # noqa: E402
-from tensorgami.layout.labels import Labeler  # noqa: E402
+from tensorgami.ir import Graph  # noqa: E402
 from tensorgami.transforms import simplify  # noqa: E402
 from tensorgami.vocabulary import OpCategory as C  # noqa: E402
-
-
-def says(node: Node) -> str:
-    text = Labeler().describe(node)
-    return " | ".join(filter(None, (text.label, text.detail)))
-
-
-def boxes(graph: Graph) -> list[str]:
-    """The texts of all boxes but the inputs and outputs."""
-    return [says(n) for n in graph.nodes if n.category is not C.IO]
-
-
-def drawn(net: nn.Module, *inputs) -> Graph:
-    """The layer level, compared with the trace."""
-    torch.manual_seed(1)
-    graph = trace(net.eval(), inputs)
-    check_figure(graph, simplify(graph, fold_layers=False, fold_time=False))
-    return simplify(graph)
-
-
-def words() -> torch.Tensor:
-    return torch.randn(2, 8, 8)
-
-
-def weight(*shape: int) -> nn.Parameter:
-    return nn.Parameter(torch.ones(shape))
-
-
-def own(name: str, run, **parts) -> nn.Module:
-    """A module of the user's own: its class has this name, and its ``forward`` is ``run``."""
-    return type(name, (Net,), {})(run, **parts)
-
 
 # --------------------------------------------------------------------------- formulas
 
@@ -84,6 +52,7 @@ def own(name: str, run, **parts) -> nn.Module:
         (lambda x: torch.cat([x.sin(), x.cos()], -1), "sin(x) ‖ cos(x)"),
         (lambda x: torch.cat([-x.chunk(2, -1)[1], x.chunk(2, -1)[0]], -1), "−x_{2} ‖ x_{1}"),
         (lambda x: x[:, 1:] - x[:, :-1], "− | x_{1} − x_{2}"),
+        (lambda x: F.pad(x, (1, 0)) - F.pad(x, (0, 1)), "−"),  # no formula tells them apart
         (lambda x: x + torch.eye(8), "+ eye"),
         # too long for a box: how many operations, and which functions
         (
@@ -130,8 +99,8 @@ def test_where_tensors_meet(run, texts):
         (lambda x: x / x.norm(dim=-1, keepdim=True).mT, ["norm", "÷"]),
         # an operation with two results: a formula has only the first
         (lambda x: x.max(-1).values * 2 + 1, ["2·max(x) + 1"]),
-        (lambda x: x.max(-1).indices * 2 + 1, ["max", "2·x + 1"]),
-        (lambda x: x.max(-1).indices + 1, ["max", "+ 1"]),
+        (lambda x: x.max(-1).indices * 2 + 1, ["argmax", "2·x + 1"]),
+        (lambda x: x.max(-1).indices + 1, ["argmax", "+ 1"]),
         # a dropout, which is no arithmetic
         (lambda x: F.dropout(x / x.norm(dim=-1, keepdim=True), 0.1), ["x / norm(x) | Dropout"]),
         (lambda x: x / F.dropout(x.norm(dim=-1, keepdim=True), 0.1), ["norm | Dropout", "÷"]),
@@ -258,8 +227,11 @@ def test_the_state_of_a_loop_is_the_older_tensor(step, merge):
     ("run", "texts"),
     [
         # how a choice is made of indices and masks is no box
-        (lambda net, x: x[torch.arange(2), (x[..., 0] > 0).sum(1) - 1], ["x > 0", "getitem"]),
-        (lambda net, x: x.masked_fill(~(x > 0) | (x < 9), 0), ["x > 0", "x < 9", "masked_fill"]),
+        (
+            lambda net, x: x[torch.arange(2), (x[..., 0] > 0).sum(1) - 1],
+            ["x > 0", "Select | by index"],
+        ),
+        (lambda net, x: x.masked_fill(~(x > 0) | (x < 9), 0), ["x > 0", "x < 9", "Mask | with 0"]),
         (lambda net, x: net.table(x.argmax(-1) % 4 + 1), ["argmax", "Embedding | 8→8"]),
         (
             lambda net, x: F.scaled_dot_product_attention(x, x, x, (x > 0).float() * -1e9),
@@ -281,6 +253,16 @@ def test_the_state_of_a_loop_is_the_older_tensor(step, merge):
         # nor is what nothing needs
         (lambda net, x: (x.isnan().any(), net.a(x))[1], ["Linear | 8→8"]),
         (lambda net, x: torch.cat([net.a(x)], 1), ["Linear | 8→8"]),
+        # or what has no numbers
+        (lambda net, x: torch.cat([x[:, :0], net.a(x)], 1), ["Linear | 8→8"]),
+        (
+            lambda net, x: torch.cat([x[:, :0], net.a(x), x.sigmoid()], 1),
+            ["Linear | 8→8", "Sigmoid", "‖"],
+        ),
+        (
+            lambda net, x: torch.cat([x[..., :0], torch.ones(*x.shape[:2], 1), x.sin()], -1),
+            ["1 ‖ sin(x)"],
+        ),
         (lambda net, x: net.a(x).to(torch.float64), ["Linear | 8→8"]),
     ],
 )
@@ -293,12 +275,12 @@ def test_masks_indices_and_constants_are_no_boxes(run, texts):
     ("run", "texts"),
     [
         # the index is no box, but what is chosen from, or put somewhere, is
-        (lambda net, i: (i + 1)[i > 3], ["+ 1", "masked_select"]),
-        (lambda net, i: (i * 2).gather(1, i % 8), ["× 2", "gather"]),
+        (lambda net, i: (i + 1)[i > 3], ["+ 1", "Select | by mask"]),
+        (lambda net, i: (i * 2).gather(1, i % 8), ["× 2", "Select | by index"]),
         (lambda net, i: torch.where(i > 5, i - 5, i), ["− 5", "?"]),
-        (lambda net, i: i.scatter(1, i % 8, i * 3), ["× 3", "scatter"]),
-        (lambda net, i: torch.zeros_like(i).scatter(1, i, i * 3), ["× 3", "scatter"]),
-        (lambda net, i: torch.where(i > 5, (i + 1).float(), 0.5), ["+ 1", "?"]),
+        (lambda net, i: i.scatter(1, i % 8, i * 3), ["× 3", "Replace | by index"]),
+        (lambda net, i: torch.zeros_like(i).scatter(1, i, i * 3), ["× 3", "Scatter | by index"]),
+        (lambda net, i: torch.where(i > 5, (i + 1).float(), 0.5), ["+ 1", "Mask | with 0.5"]),
         (lambda net, i: net.a((i + 1).float()), ["+ 1", "Linear | 8→8"]),
         (lambda net, i: net.a((i + 1).to(torch.float32)), ["+ 1", "Linear | 8→8"]),
         (lambda net, i: net.a((i > 3).float() * 2), ["2·(x > 3)", "Linear | 8→8"]),
@@ -311,7 +293,7 @@ def test_masks_indices_and_constants_are_no_boxes(run, texts):
         # but not if it is the weight of a layer: that of one expert, for example
         (
             lambda net, i: F.linear(net.table(i), net.experts[(i[0, 1] + 1) % 4]),
-            ["Embedding | 8→8", "Linear"],
+            ["Embedding | 8→8", "Linear | 8→8"],
         ),
         (lambda net, i: i[:, net.order], []),
     ],
@@ -359,7 +341,7 @@ def test_what_the_model_always_picks_is_a_part_of_a_tensor(run, texts):
         (lambda net, x: net.a(x.double().float().type_as(x)), ["Linear | 8→8"]),
         (lambda net, x: net.a((x > 0).long().float()), ["x > 0", "Linear | 8→8"]),
         (lambda net, x: net.table(x.long().abs() % 8), ["Embedding | 8→8"]),
-        (lambda net, x: x.masked_fill(x.bool(), 0), ["masked_fill"]),
+        (lambda net, x: x.masked_fill(x.bool(), 0), ["Mask | with 0"]),
         # else it changes the numbers
         (lambda net, x: net.a(x.long().float()), ["trunc", "Linear | 8→8"]),
         (lambda net, x: net.a(x.to(torch.int).to(torch.float32)), ["trunc", "Linear | 8→8"]),
@@ -406,7 +388,7 @@ def test_a_module_that_picks_the_weights_of_a_layer_has_a_layer_inside():
     """So it stays open, unlike one that picks entries of the data."""
     choice = own("Experts", lambda net, x, i: F.linear(x, net.w[i[0]]).relu(), w=weight(4, 8, 8))
     net = Net(lambda net, x, i: net.own(x, i), own=choice)
-    assert boxes(drawn(net, words(), torch.tensor([2, 1]))) == ["Linear | ReLU"]
+    assert boxes(drawn(net, words(), torch.tensor([2, 1]))) == ["Linear | 8→8, ReLU"]
     order = own("Reorder", lambda net, x: x[..., net.order] @ x.mT)
     order.register_buffer("order", torch.arange(8).flip(0))
     assert boxes(drawn(Net(lambda net, x: net.own(x), own=order), words())) == ["Reorder"]
@@ -438,7 +420,7 @@ def test_a_module_that_makes_a_mask_does_not_show():
 
     net = Net(run, embed=nn.Embedding(50, 8), mask=own("Mask", mask))
     figure = drawn(net, torch.randint(0, 50, (1, 6)))
-    assert boxes(figure) == ["Embedding | 50→8", "MatMul", "masked_fill | Softmax"]
+    assert boxes(figure) == ["Embedding | 50→8", "MatMul", "Mask | with −∞, Softmax"]
     assert {e.source for e in figure.in_edges(figure.nodes[3].id)} == {"n0", figure.nodes[2].id}
 
 
@@ -451,7 +433,7 @@ SHOWN = {
     f"{BLOCK.replace('LayerNorm', 'RMSNorm')}; Linear | 32→50",
     "padded_encoder": f"x = 0; Embedding | 50→32; {BLOCK}; "
     "sum(¬x·y) / max(sum(¬x), 1); Linear | 32→2",
-    "last_word": "Embedding | 50→32; GRU | 32 hidden; getitem; Linear | 32→2",
+    "last_word": "Embedding | 50→32; GRU | 32 hidden; Select | by index; Linear | 32→2",
     "rotary_attention": "Linear | 32→32; Linear | 32→32; Linear | 32→32; "
     "Rotary; ×; −x_{2} ‖ x_{1}; ×; +; Rotary; ×; −x_{2} ‖ x_{1}; ×; +; "
     "MatMul | ÷ 2.828, Softmax; MatMul; Flatten",
@@ -459,8 +441,8 @@ SHOWN = {
     "+ | SiLU; Conv 3×3 | 3",
     "preconditioned": "x² + 0.25; × 0.25; ÷ | y / x; √x; ÷; Conv 3×3 | 16, SiLU; Conv 3×3 | 3; "
     "× | × 0.5; √x; ÷; +",
-    "excite_and_pool": "Conv 3×3 | 16, ReLU; mean; Linear | 16→4, ReLU; Linear | 4→16, Sigmoid; "
-    "×; GeM; Linear | 16→10",
+    "excite_and_pool": "Conv 3×3 | 16, ReLU; Mean pooling; Linear | 16→4, ReLU; "
+    "Linear | 4→16, Sigmoid; ×; GeM; Linear | 16→10",
     "styled": "Conv 3×3 | 16; x / √(mean(x²) + 1e-8); (x − mean(x)) / std(x); std; ×; mean; +; "
     "Conv 3×3 | 3",
     "own_activations": "Linear | 32→32, x·sigmoid(x); Linear | 32→64, Swish; "

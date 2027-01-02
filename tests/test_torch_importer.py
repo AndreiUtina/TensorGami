@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import subprocess
 import sys
 import warnings
@@ -16,7 +17,7 @@ from models.convlstm import ConvLSTMCell, ConvLSTMForecaster  # noqa: E402
 from models.handwritten import Moments, Net, Prediction, Result, Returns  # noqa: E402
 
 from tensorgami.importers import ImporterError, UnclassifiedOpWarning  # noqa: E402
-from tensorgami.importers.torch import TorchImporter, trace  # noqa: E402
+from tensorgami.importers.torch import TorchImporter, catalog, trace  # noqa: E402
 from tensorgami.importers.torch.nested import labelled  # noqa: E402
 from tensorgami.ir import GraphValidator, NumberType, from_json, to_json  # noqa: E402
 from tensorgami.ir.formula import OPERANDS, WEIGHT  # noqa: E402
@@ -349,9 +350,7 @@ def test_a_table_read_at_an_index_is_an_embedding():
 def test_a_trace_knows_what_the_numbers_are():
     """So that a figure can tell a mask or an index from data."""
     net = Net(lambda net, x, ids: (x > 0, x.max(-1), x.double() + ids, torch.fft.fft(x)))
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", UnclassifiedOpWarning)
-        graph = trace(net, (torch.randn(2, 3), torch.ones(3, dtype=torch.long)))
+    graph = trace(net, (torch.randn(2, 3), torch.ones(3, dtype=torch.long)))
     made = [n for n in graph.nodes if not n.is_output]
     assert [(n.op, [str(n.type_of(k)) for k in range(len(n.output_shapes))]) for n in made] == [
         ("input", ["float"]),
@@ -360,7 +359,7 @@ def test_a_trace_knows_what_the_numbers_are():
         ("max", ["float", "int"]),
         ("double", ["float"]),
         ("add", ["float"]),
-        ("fft_fft", ["complex"]),
+        ("fft", ["complex"]),
     ]
     assert graph.inputs[0].output_types == ()  # decimals: nothing to say
     back = from_json(to_json(graph))
@@ -491,14 +490,12 @@ def test_axes_sizes_and_slices_are_recorded_but_not_data():
     assert from_json(to_json(graph)) == graph
 
 
-def test_unknown_operations_warn_but_do_not_fail():
-    class Spectral(nn.Module):
-        def forward(self, x):
-            return torch.fft.rfft(x).abs()
-
-    with pytest.warns(UnclassifiedOpWarning, match="fft_rfft"):
-        g = trace(Spectral(), torch.randn(1, 8))
-    assert ops(g, "fft_rfft")[0].category is OpCategory.OTHER
+def test_unknown_operations_warn_but_do_not_fail(monkeypatch):
+    monkeypatch.delitem(catalog.FUNCTION_CATEGORY, "rfft")
+    net = Net(lambda net, x: torch.fft.rfft(x).abs() + torch.fft.rfft(x).real)
+    with pytest.warns(UnclassifiedOpWarning, match=r"rfft ×2.*tg.register_operation\('rfft'"):
+        g = trace(net, torch.randn(1, 8))
+    assert [n.category for n in ops(g, "rfft")] == [OpCategory.OTHER] * 2
 
 
 def test_model_errors_are_explained_and_cleaned_up():
@@ -562,3 +559,53 @@ def test_meta_device_multi_input_model():
     model = make_g().to("meta")
     graph = trace(model, example_g())
     assert [n.label for n in graph.inputs] == ["input 0", "input 1"]
+
+
+# --------------------------------------------------------------------------- the catalogue
+
+
+@pytest.mark.parametrize("space", ["fft", "linalg", "special", "nn.functional"])
+def test_the_catalogue_knows_the_functions_of_pytorch(space):
+    """All that a trace can see, in whichever version this is."""
+    functions = importlib.import_module(f"torch.{space}")
+    prefix = "" if space == "nn.functional" else f"{space}_"
+    seen = torch.overrides.get_testing_overrides()
+    found = [name for name, f in vars(functions).items() if callable(f) and f in seen]
+    names = [name for name in found if not name.startswith("_")]
+    unknown = [
+        name
+        for name in names
+        if not catalog.function_category(catalog.canonical(prefix + name), 1)[1]
+    ]
+    assert len(names) > 15 and not [n for n in unknown if "has_torch_function" not in n]
+
+
+def test_the_catalogue_knows_the_modules_of_pytorch():
+    unknown = {
+        name
+        for name, cls in vars(nn).items()
+        if isinstance(cls, type)
+        and issubclass(cls, nn.Module)
+        and not name.startswith("Lazy")  # they become the others when they run
+        and catalog.module_category([c.__name__ for c in cls.__mro__]) is None
+    }
+    made_of_others = {"Module", "Container", "Sequential", "ModuleList", "ModuleDict"}
+    made_of_others |= {"ParameterList", "ParameterDict", "DataParallel", "RNNBase", "RNNCellBase"}
+    assert {name for name in unknown - made_of_others if "Transformer" not in name} == set()
+
+
+@pytest.mark.parametrize(
+    ("spelling", "name"),
+    [
+        ("fft.rfft2", "rfft2"),
+        ("torch.fft.rfft2", "rfft2"),
+        ("fft_rfft2", "rfft2"),
+        ("linalg_svd", "svd"),
+        ("special_expit", "sigmoid"),
+        ("torch.nn.functional.relu", "relu"),
+        ("relu_", "relu"),  # in place makes no difference
+        ("mm", "mm"),
+    ],
+)
+def test_functions_have_one_name(spelling, name):
+    assert catalog.canonical(spelling) == name

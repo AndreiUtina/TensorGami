@@ -77,9 +77,10 @@ def _swatch(
 ) -> list[SceneItem]:
     if isinstance(what, EdgeKind):
         return [Edge(Point(x, cy), Point(x + SWATCH_W, cy), what)]
-    shape = theme.node_style(what).shape
+    style = theme.node_style(what)
+    shape, label = style.shape, _SYMBOL.get(what, style.symbol)
     if shape is Shape.CIRCLE:
         box = Box.centered(x + SWATCH_W / 2, cy, SWATCH_H + 2, SWATCH_H + 2)
     else:
         box = Box(x, cy - SWATCH_H / 2, SWATCH_W, SWATCH_H)
-    return [Node(f"legend:{index}:{what}", box, what, label=_SYMBOL.get(what, ""), text=text)]
+    return [Node(f"legend:{index}:{what}", box, what, label=label, text=text)]

@@ -53,7 +53,7 @@ class BlockView:
     name = "block"
 
     def draw(
-        self, graph: Graph, theme: Theme, *, level: Level | Depth, options: LayoutOptions
+        self, graph: Graph, theme: Theme, *, level: Level | Depth | None, options: LayoutOptions
     ) -> tuple[Graph, Scene]:
         return _draw_u(simplify(graph, level), theme, options)
 
@@ -69,7 +69,7 @@ class UnrolledView:
         self.max_steps = max_steps
 
     def draw(
-        self, graph: Graph, theme: Theme, *, level: Level | Depth, options: LayoutOptions
+        self, graph: Graph, theme: Theme, *, level: Level | Depth | None, options: LayoutOptions
     ) -> tuple[Graph, Scene]:
         steps = [pipeline_for(level, fold_time=False), UnrollRecurrence(self.max_steps)]
         shown = Pipeline(steps).apply(graph)
@@ -85,12 +85,13 @@ class VolumeView:
     name = "volume"
 
     def draw(
-        self, graph: Graph, theme: Theme, *, level: Level | Depth, options: LayoutOptions
+        self, graph: Graph, theme: Theme, *, level: Level | Depth | None, options: LayoutOptions
     ) -> tuple[Graph, Scene]:
         layer_parts = (OpCategory.ACTIVATION, OpCategory.REGULARIZATION, OpCategory.NORM)
         # a volume is a layer's output
         fold = FoldIntoPrevious(layer_parts, across=layer_parts, joined=True)
-        shown = Pipeline([pipeline_for(level), fold, MarkVolumes()]).apply(graph)
+        folds = [fold] if level is not None else []
+        shown = Pipeline([pipeline_for(level), *folds, MarkVolumes()]).apply(graph)
         options = dataclasses.replace(
             options, direction=Direction.LEFT_RIGHT, shapes_on_edges=False
         )
@@ -107,9 +108,11 @@ class CellView:
     name = "cell"
 
     def draw(
-        self, graph: Graph, theme: Theme, *, level: Level | Depth, options: LayoutOptions
+        self, graph: Graph, theme: Theme, *, level: Level | Depth | None, options: LayoutOptions
     ) -> tuple[Graph, Scene]:
         shown = cell_figure(graph)
+        if shown is None and level is None:  # the figure of a cell, drawn once more
+            shown = graph
         if shown is None:
             raise ValueError(
                 f"{graph.name} has no recurrent cell to draw: view='cell' shows LSTM, GRU and "
@@ -132,15 +135,18 @@ class AutoView:
     def __init__(self, block: View, unrolled: View) -> None:
         self._block, self._unrolled = block, unrolled
 
-    def choose(self, graph: Graph, level: Level | Depth = Level.LAYERS) -> View:
+    def choose(self, graph: Graph, level: Level | Depth | None = Level.LAYERS) -> View:
+        if level is None:  # as it was built: a figure that is unrolled says so itself
+            return self._block
         repeats = DetectRecurrence().apply(graph).repeats
-        if not any(r.kind is RepeatKind.TIME for r in repeats):
+        steps = [graph.group(r.groups[0]) for r in repeats if r.kind is RepeatKind.TIME]
+        if not steps or any(step.open for step in steps):  # in the grid, each is one box
             return self._block
         frames = [g.repeat for g in simplify(graph, level).groups if g.type_name == LOOP]
         return self._block if RepeatKind.TIME in frames else self._unrolled
 
     def draw(
-        self, graph: Graph, theme: Theme, *, level: Level | Depth, options: LayoutOptions
+        self, graph: Graph, theme: Theme, *, level: Level | Depth | None, options: LayoutOptions
     ) -> tuple[Graph, Scene]:
         view = self.choose(graph, level)
         return view.draw(graph, theme, level=level, options=options)

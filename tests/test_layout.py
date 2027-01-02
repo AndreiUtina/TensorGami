@@ -16,7 +16,7 @@ from tensorgami.render import render_svg
 from tensorgami.scene import Box, Side
 from tensorgami.style import Shape
 from tensorgami.transforms import simplify
-from tensorgami.vocabulary import EdgeKind
+from tensorgami.vocabulary import FOURIER, EdgeKind
 from tensorgami.vocabulary import OpCategory as C
 
 NO_WRAP = LayoutOptions(wrap_width=None, wrap_height=None)
@@ -130,8 +130,14 @@ SCALED = "add", X, ("mul", (INPUT, 1), 0.1)
             "8 hidden, ×3 steps",
         ),
         (Node("n", "BatchNorm2d", C.NORM, params={"folded": ("ReLU",)}), "BatchNorm", "ReLU"),
-        (Node("n", "fft_rfft", C.OTHER), "fft_rfft", ""),
-        (Node("n", "index_add_", C.OTHER), "index_add", ""),
+        (Node("n", "rfft", FOURIER), "FFT", ""),
+        (Node("n", "irfft2", FOURIER, params={"folded": ("gelu",)}), "Inverse FFT", "2D, GELU"),
+        (Node("n", "fft", FOURIER, params={"dim": 1}), "FFT", "axis 1"),
+        (Node("n", "fftn", FOURIER, params={"dim": (1, 2, 3)}), "FFT", "3D"),
+        (Node("n", "sort", C.OTHER), "Sort", ""),
+        (Node("n", "topk", C.OTHER, params={"k": 3}), "Top-k", "k = 3"),
+        (Node("n", "repeat", C.RESHAPE, params={"args": (1, 2)}), "Repeat", "1×2"),
+        (Node("n", "my_function_", C.OTHER), "my_function", ""),  # nobody knows better
         # arithmetic says what it computes, and what follows a layer is told in the same way
         (Node("n", "rsub", C.OTHER, params={"args": (1,)}), "1 − x", ""),
         (

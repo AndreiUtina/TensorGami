@@ -30,7 +30,7 @@ from tensorgami.transforms import (
     simplify,
 )
 from tensorgami.transforms.annotate import compose
-from tensorgami.transforms.base import normalize_edges, ways
+from tensorgami.transforms.base import agreed, normalize_edges, ways
 from tensorgami.vocabulary import EdgeKind
 from tensorgami.vocabulary import OpCategory as C
 
@@ -683,6 +683,30 @@ def test_copies_with_different_structure_are_not_folded():
     assert FoldRepeats().apply(changed).group("layers.1")  # left alone
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"output_shapes": ((1, 8), (1, 8))},
+        {"count": 2},
+        {"params": {"folded": ("ReLU",)}},
+    ],
+    ids=["another output", "called twice", "another step"],
+)
+def test_a_copy_that_was_changed_since_is_not_folded(change):
+    """Copies are found first. The steps that follow may leave a part out, or fold a loop."""
+    g = DetectLayerRepeats().apply(stack({}, {}, {}))
+    last = dataclasses.replace(g.nodes[-2], **change)
+    g = dataclasses.replace(g, nodes=(*g.nodes[:-2], last, g.nodes[-1]))
+    assert counts(FoldRepeats().apply(g)) == {"blocks.0": 2}
+
+
+def test_copies_with_loops_of_different_length_are_not_folded():
+    g = DetectLayerRepeats().apply(nested(1, 1, 1))
+    groups = [dataclasses.replace(x, count=4) if x.id == "stages.2.0" else x for x in g.groups]
+    g = FoldRepeats().apply(dataclasses.replace(g, groups=tuple(groups)))
+    assert counts(g) == {"stages.0": 2, "stages.2.0": 4}
+
+
 # one frame ×N stands for its copies only if it can show what each is wired to
 
 
@@ -737,6 +761,20 @@ def test_copies_that_all_feed_one_box_stay_apart():
     assert counts(g) == {} and len(sources(g, cat)) == 3
 
 
+def test_copies_whose_results_are_added_one_by_one_stay_apart():
+    """``h₁ + h₂ + h₃`` would look like ``h + h + h``."""
+    b = GraphBuilder()
+    blocks(b, b.input((1, 8)), 3)
+    total = "blocks.0.norm"
+    for k in (1, 2):
+        add = b.node("add", category=C.MERGE, outputs=[(1, 8)])
+        b.edge(total, add)
+        b.edge(f"blocks.{k}.norm", add)
+        total = add
+    b.output(total)
+    assert counts(fold(b.build())) == {}
+
+
 @pytest.mark.parametrize(("own", "expected"), [(False, {"blocks.0": 3}), (True, {})])
 def test_copies_read_the_same_from_outside(own, expected):
     """A mask goes to every layer. A conditioning layer for each would look shared."""
@@ -782,6 +820,54 @@ def test_each_copy_may_read_a_slice_of_its_own(slices, count):
         for op in ("fc", "norm"):  # read twice, as the gates of a cell do
             b.edge(states, f"blocks.{k}.{op}", source_port=own)
     assert counts(fold(b.build())) == {"blocks.0": count}
+
+
+@pytest.mark.parametrize("crossed", [False, True])
+def test_two_tensors_go_in_where_they_were_made_from(crossed):
+    """``h, g = a(h), b(g)`` in each block: a frame ×3. In ``h, g = a(g), b(h)`` they change places,
+    and the same frame would hide it."""
+    b = GraphBuilder()
+    h, g = b.input((1, 8)), b.input((1, 8))
+    for k in range(3):
+        block = b.group(f"blocks.{k}", "Block")
+        one, two = (
+            b.node("Linear", node_id=f"{block}.{name}", category=C.LINEAR, group=block)
+            for name in "ab"
+        )
+        b.edge(h, one)
+        b.edge(g, two)
+        h, g = (two, one) if crossed else (one, two)
+    b.output(h)
+    b.output(g)
+    assert counts(fold(b.build())) == ({} if crossed else {"blocks.0": 3})
+
+
+@pytest.mark.parametrize(
+    ("into_b", "expected"), [("h", {"blocks.1": 2}), ("y", {"blocks.1": 2}), ("g", {"blocks.0": 3})]
+)
+def test_each_tensor_that_goes_on_begins_with_one_of_its_own(into_b, expected):
+    """In ``h, g = a(h), b(g)``, both may begin with x. And in ``h = a(h) + b(h)``, the first b may
+    read y instead. One frame would show other tensors going on than there are."""
+    b = GraphBuilder()
+    x, y = b.input((1, 8)), b.input((1, 8))
+    h, g = x, {"h": x, "y": y, "g": y}[into_b]
+    for k in range(3):
+        block = b.group(f"blocks.{k}", "Block")
+        one, two = (
+            b.node("Linear", node_id=f"{block}.{name}", category=C.LINEAR, group=block)
+            for name in "ab"
+        )
+        b.edge(h, one)
+        b.edge(g, two)
+        h, g = one, two
+        if into_b == "y":
+            h = g = b.node("add", node_id=f"{block}.add", category=C.MERGE, group=block)
+            b.edge(one, h)
+            b.edge(two, h)
+    b.output(h)
+    if into_b != "y":
+        b.output(g)
+    assert counts(fold(b.build())) == expected
 
 
 def test_two_stacks_joined_copy_by_copy_fold_together():
@@ -913,7 +999,7 @@ def test_levels_by_number_or_name(value, level):
     assert Level.parse(parsed.name.lower()) == parsed  # as ``fig.level`` gives it
 
 
-@pytest.mark.parametrize("value", [5, -1, 2.5, True, "deep", "depth", "depth -1", "auto", None])
+@pytest.mark.parametrize("value", [5, -1, 2.5, True, "deep", "depth", "depth -1", "auto"])
 def test_unknown_levels_are_explained(value):
     with pytest.raises(ValueError, match="level must be one of 0 system, 1 stages, 2 layers"):
         simplify(residual_cnn(), value)
@@ -987,3 +1073,9 @@ def test_details_of_several_models_end_with_one_box_each():
     """That still says how the models are linked; a single model as one box says nothing."""
     graph = compose({"a": staged("a"), "b": staged("b")})
     assert details(graph) == [Level.LAYERS, Depth(3), Depth(2), Level.STAGES, Level.SYSTEM]
+
+
+def test_twins_agree_over_several_sets_of_them():
+    """``d`` is not chosen, so ``c`` is not, and then neither are ``b`` and ``a``."""
+    twins = [("a", "b"), ("b", "c"), ("c", "d"), ("x", "y")]
+    assert agreed({"a", "b", "c", "x", "y"}, twins) == {"x", "y"}

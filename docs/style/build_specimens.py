@@ -15,7 +15,7 @@ from pathlib import Path
 from tensorgami.render import add_legend, build_legend, render_svg
 from tensorgami.scene import Box, Edge, Group, Node, Note, Point, Scene, Side, TextAnchor
 from tensorgami.style import Shape, TextRole, Theme, load_theme
-from tensorgami.vocabulary import EdgeKind, OpCategory
+from tensorgami.vocabulary import EdgeKind, OpCategory, known_categories
 
 OUT_DIR = Path(__file__).parent / "specimens"
 
@@ -41,7 +41,7 @@ def caption(x: float, y: float, text: str, anchor: TextAnchor = TextAnchor.MIDDL
 def vocabulary(theme: Theme) -> Scene:
     s = Scene(900, 760, "Tensorgami default style: visual vocabulary")
     s.add(title(24, 24, "Categories — fill colour encodes the operation category, nothing else"))
-    legend = build_legend(theme, list(OpCategory), origin=Point(24, 40), columns=3)
+    legend = build_legend(theme, known_categories(), origin=Point(24, 40), columns=3)
     s.add(*legend.items)
 
     y = legend.box.bottom + 40

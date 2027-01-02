@@ -59,6 +59,8 @@ class FoldUShape:
         self.max_levels = max_levels
 
     def apply(self, graph: Graph) -> Graph:
+        if any(g.type_name == USHAPE for g in graph.groups):
+            return graph  # the graph of a figure
         index = {n.id: i for i, n in enumerate(graph.nodes)}
         skips = _nested_skips(graph, index)
         if len(skips) < self.min_levels:

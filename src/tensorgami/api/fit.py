@@ -123,7 +123,7 @@ class Drawn:
     graph: Graph
     scene: Scene
     theme: Theme
-    level: Level | Depth
+    level: Level | Depth | None
     fitted: Fitted | None = None
 
 
@@ -134,7 +134,7 @@ class _Try:
     scale: float
     graph: Graph
     scene: Scene
-    level: Level | Depth
+    level: Level | Depth | None
 
     @property
     def height(self) -> float:
@@ -190,12 +190,12 @@ class _Fitting:
         self.label_pt = theme.font(TextRole.LABEL).size * PT_PER_PX  # at natural size
         self.readable = page.readable_pt / self.label_pt  # the least scale that is easy to read
 
-    def largest_text(self, level: Level | Depth, options: LayoutOptions) -> _Try:
+    def largest_text(self, level: Level | Depth | None, options: LayoutOptions) -> _Try:
         """The layout with the largest text at this level."""
         own = () if self.page.slide else (_inside(self.width, options),)
         return self._best(level, options, [None, *sorted({*LENGTHS, *own}, reverse=True)])
 
-    def _readable(self, level: Level | Depth, options: LayoutOptions) -> _Try:
+    def _readable(self, level: Level | Depth | None, options: LayoutOptions) -> _Try:
         """The same, looking only where the text can be easy to read: with rows (or columns)
         no longer than the page is wide (or tall) at that size."""
         along = self.width if options.direction is Direction.LEFT_RIGHT else self.height
@@ -205,7 +205,7 @@ class _Fitting:
 
     def _best(
         self,
-        level: Level | Depth,
+        level: Level | Depth | None,
         options: LayoutOptions,
         lengths: Sequence[float | None],
         most: float = math.inf,
@@ -230,7 +230,7 @@ class _Fitting:
             least = max(largest * CLOSE, self.readable)
         return min((t for t in tries if t.scale >= least), key=lambda t: round(t.height))
 
-    def _draw(self, level: Level | Depth, options: LayoutOptions) -> _Try:
+    def _draw(self, level: Level | Depth | None, options: LayoutOptions) -> _Try:
         shown, scene = self.view.draw(self.graph, self.theme, level=level, options=options)
         scale = min(self.width / scene.width, self.height / scene.height)
         if not self.page.slide:  # a document keeps the style's text size at most

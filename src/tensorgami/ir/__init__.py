@@ -6,7 +6,10 @@ from tensorgami.ir.builder import GraphBuilder, invocation_id
 from tensorgami.ir.model import (
     CAPTION,
     CELL_ROLE,
+    DETAIL,
+    IDLE,
     INPUT_OP,
+    KEPT,
     LAYER,
     LOOP,
     LSTM_CELL,
@@ -40,7 +43,10 @@ from tensorgami.ir.validation import GraphError, GraphValidator, Issue
 __all__ = [
     "CAPTION",
     "CELL_ROLE",
+    "DETAIL",
+    "IDLE",
     "INPUT_OP",
+    "KEPT",
     "LAYER",
     "LOOP",
     "LSTM_CELL",

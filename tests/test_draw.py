@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import subprocess
 import sys
 from importlib import resources
@@ -18,7 +19,8 @@ from torch import nn  # noqa: E402
 
 import tensorgami as tg  # noqa: E402
 from tensorgami.importers import ImporterError, UnclassifiedOpWarning  # noqa: E402
-from tensorgami.importers.torch import trace  # noqa: E402
+from tensorgami.importers.torch import catalog, trace  # noqa: E402
+from tensorgami.ir import Graph, GraphBuilder, GraphError  # noqa: E402
 from tensorgami.layout import LayoutOptions, layout  # noqa: E402
 from tensorgami.render import render_svg  # noqa: E402
 from tensorgami.style import ThemeError, available_styles, load_style  # noqa: E402
@@ -225,8 +227,9 @@ class Spectrum(nn.Module):
         return torch.fft.rfft(x).abs()
 
 
-def test_warnings_point_at_the_callers_line():
-    with pytest.warns(UnclassifiedOpWarning, match="fft_rfft") as record:
+def test_warnings_point_at_the_callers_line(monkeypatch):
+    monkeypatch.delitem(catalog.FUNCTION_CATEGORY, "rfft")
+    with pytest.warns(UnclassifiedOpWarning, match="rfft") as record:
         tg.draw(Spectrum(), torch.randn(1, 8))
     assert record[0].filename == __file__
 
@@ -346,3 +349,96 @@ def test_draw_meta_device_model():
     fig = tg.draw(model, torch.randn(1, 3, 32, 32))
     assert isinstance(fig, tg.Figure)
     assert fig.scene.nodes
+
+
+# --------------------------------------------------------------------------- graphs
+
+
+def built() -> Graph:
+    """A model that was never written."""
+    b = GraphBuilder("my net", "MyNet")
+    body = b.group("body", "Sequential")
+    sizes = {"in_features": 8, "out_features": 4}
+    layer = b.node("Linear", category="linear", group=body, outputs=[(1, 4)], params=sizes)
+    half = b.node("mul", group=body, outputs=[(1, 4)], params={"args": (0.5,)})
+    b.edge(b.input((1, 8)), layer)
+    b.edge(layer, half)
+    b.output(half)
+    return b.build()
+
+
+def same_figure(one: tg.Figure, other: tg.Figure) -> bool:
+    return one.to_svg() == other.to_svg()
+
+
+def test_a_graph_is_drawn_as_it_was_built():
+    fig = tg.draw(built())
+    assert fig.level == "as built" and fig.graph == built()
+    svg = fig.to_svg()
+    assert "my net" in svg and "8→4" in svg and "× 0.5" in svg
+    layers = tg.draw(built(), level="layers", style="origami", variant="dark", width="3.5in")
+    assert layers.level == "layers" and len(layers.graph.nodes) == 3  # × 0.5 is in the layer's box
+
+
+@pytest.mark.parametrize("name", REFERENCE)
+def test_the_graph_of_a_figure_can_be_drawn_again(name):
+    make, example = REFERENCE[name]
+    fig = tg.draw(make(), example(), view="block")
+    assert same_figure(tg.draw(fig.graph), fig)
+
+
+def test_a_figure_can_be_edited_before_it_is_drawn():
+    """What nothing else can change: a node less, another label."""
+    graph = tg.draw(SmallCNN(), torch.randn(1, 3, 32, 32)).graph
+    first = next(n for n in graph.nodes if n.op == "Conv2d")
+    nodes = [
+        dataclasses.replace(n, label="stem", category="attention") if n == first else n
+        for n in graph.nodes
+    ]
+    fig = tg.draw(dataclasses.replace(graph, nodes=tuple(nodes)))
+    assert "stem" in fig.to_svg() and fig.graph.node(first.id).category == "attention"
+
+
+def test_a_trace_can_be_drawn_at_every_level(cnn, x):
+    graph = trace(cnn, x)
+    for level in (0, 1, "depth 2", 2, 3, "auto"):
+        assert same_figure(tg.draw(graph, level=level), tg.draw(cnn, x, level=level))
+    for page in ({"fit": "slide"}, {"width": "3.5in"}):
+        sized = tg.draw(graph, level="auto", **page)
+        assert same_figure(sized, tg.draw(cnn, x, level="auto", **page))
+
+
+def test_graphs_and_models_stand_side_by_side():
+    both = {"mine": built(), "head": nn.Linear(4, 2)}
+    fig = tg.draw(both, {"head": torch.randn(1, 4)}, links=[("mine", "head.input")])
+    titles = {g.label for g in fig.graph.groups}
+    assert {"mine", "head"} <= titles and fig.level == "layers"
+    alone = tg.draw({"a": built(), "b": built()})
+    assert alone.level == "as built" and len(alone.graph.nodes) == 2 * len(built().nodes)
+
+
+@pytest.mark.parametrize(
+    ("options", "named"),
+    [
+        ({"example_input": torch.randn(4, 4)}, "example_input"),
+        ({"overrides": {"Linear": {"label": "a"}}}, "overrides"),
+        ({"activations": True}, "activations"),
+    ],
+)
+def test_a_graph_does_not_run(options, named):
+    with pytest.raises(TypeError, match=f"does not run: no {named}.*dataclasses.replace"):
+        tg.draw(built(), **options)
+    assert tg.draw(built(), None, overrides={}, activations=False)
+
+
+def test_a_model_needs_an_example_input(cnn):
+    with pytest.raises(TypeError, match=r"draw\(\) needs an example input.*tg.draw\(model, torch"):
+        tg.draw(cnn)
+    with pytest.raises(ValueError, match="missing: cnn"):
+        tg.draw({"mine": built(), "cnn": cnn}, {"mine": None})
+
+
+def test_a_graph_that_is_broken_is_refused():
+    graph = built()
+    with pytest.raises(GraphError):
+        tg.draw(dataclasses.replace(graph, nodes=graph.nodes[1:]))

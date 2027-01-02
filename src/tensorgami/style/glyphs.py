@@ -35,6 +35,9 @@ class Texture(StrEnum):
     DOTS = "dots"  # ···
     ZIGZAG = "zigzag"  # /\/\
     DASHES = "dashes"  # staggered short dashes
+    WAVES = "waves"  # ≈, longer and softer than the zigzag
+    RINGS = "rings"  # °°°
+    PLUSES = "pluses"  # staggered plus signs
     SOLID = "solid"  # filled with ink
 
 
@@ -101,6 +104,7 @@ class NodeStyle:
     dash: tuple[float, ...] = ()
     opacity: float = 1.0  # of the fill: translucent paper lets what lies beneath show through
     texture: Texture | None = None  # engraved in the outline's colour (etching)
+    symbol: str = ""  # what a circle shows, unless the operation has a symbol of its own
 
 
 @dataclass(frozen=True, slots=True)

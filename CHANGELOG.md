@@ -19,7 +19,10 @@ versions).
     cards, ×8;
   - layers one after another (a loop over module lists) in a frame without a name, ×4;
   - steps that run the same layers again (a solver, a decoder) in such a frame, "×4 steps". A green
-    arrow shows what a step hands to the next, where the frame alone does not say it.
+    arrow shows what a step hands to the next, where the frame alone does not say it. What puts the
+    results of all steps together is one box, with the note "all 4 steps" if it takes something else
+    as well, such as the zeros in `0 ‖ x`;
+  - loops inside loops, each with its own count.
 - Experts that each get some of the tokens fold as well. How many they get depends on the input, so
   the shapes say `?` for that size.
 - The dilation of a convolution in its label: `64, d2`, like `s2` for a stride of 2.
@@ -30,6 +33,19 @@ versions).
 - A note beside a merge symbol that does not say it all: `y − x`, `x + 0.1·y`.
 - Outputs inside data classes, probability distributions and other objects have their boxes, named
   after the fields, and so have the inputs in them. Those of a named tuple go by its fields, too.
+- Categories of your own: `tg.register_category("message passing", color="#0dcfff")`. Every style
+  has a box for it, in a tint that suits the others, and the legend lists it. Without `color=` it
+  gets one that looks like no other.
+- `tg.register_operation("index_add", category="message passing", label="Aggregate")` says what a
+  PyTorch function or a module is, in every figure from then on. `overrides=` says the same for one
+  figure, now for functions as well. What you mark is always drawn.
+  (`examples/graph_network.py`)
+- `overrides={"ConvLSTMCell": {"leaf": False}}` opens a module that would be one box: a recurrent
+  cell (folded over its steps), an attention block, a norm written by hand.
+- `tg.draw` also draws graphs: one that you built with `GraphBuilder`, the trace of a model, or
+  `fig.graph`, edited with `dataclasses.replace`. They are drawn as they are, or at a `level`.
+- Models from `torch.compile` and `torch.export` can be drawn.
+- Fourier transforms have a category of their own.
 
 ### Changed
 
@@ -73,6 +89,11 @@ versions).
 - Operations whose result nothing needs, such as a mask that is made and not used, are left out,
   and `out[rows] += x` is one box instead of three. (`level="operators"` still shows all of them.)
 - In a frame that is wider than its content because of its badge, the content stands in the middle.
+- Boxes of functions say what these do, not how PyTorch calls them: "Select", "Scatter",
+  "Aggregate | sum", "Max pooling", "FFT | 2D", "Top-k | k = 2". A tensor that is filled part by part
+  (`out[:, :8] = a`, `out[:, 8:] = b`) is one `‖`.
+- The warning about unknown operations names only those that the figure shows, and the call that
+  tells Tensorgami what they are. An entry of `overrides` that fits nothing in the model warns, too.
 
 ### Fixed
 
@@ -87,8 +108,20 @@ versions).
   index, and indices and exponents were italic.
 - A loop in which other layers take part between the steps of an `nn.GRUCell` or `nn.LSTMCell`
   stopped with an error ("data-flow cycle").
+- A model with a part that `torch.jit.script` or `torch.jit.trace` compiled stopped with an error.
+  The part is one box now.
+- Blocks that begin with their activation (`relu → conv`, four times) were drawn as if it came after
+  the convolution: with one activation too many, behind the last block.
+- What follows the last call of a layer that runs several times was not drawn: the `tanh` after a
+  loop over a cell. And where two of its results meet, as in `a.unsqueeze(1) + b.unsqueeze(2)`, only
+  one wire came in.
+- A loop whose steps look back two steps (Chebyshev polynomials, momentum, the coupling layers of
+  NICE) was folded as if they looked back one. And the result of the second-last step came out of the
+  same frame as the last one.
 - A stack whose layers all add what the first one reads (`h = layer(h) + x`, as in GCNII) looked like
   a plain residual stack. A green arrow now shows what goes from layer to layer.
+- A stack whose layers swap two tensors (`h, g = a(g), b(h)`) looked like one that keeps them apart.
+  Green arrows now show where each goes.
 - A module that hands a state on to its next step lost the arrow for it when it was closed
   (`level="stages"`).
 - A skip connection that starts before a dropout layer was drawn from behind it.

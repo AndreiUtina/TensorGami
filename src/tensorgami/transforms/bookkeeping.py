@@ -18,44 +18,53 @@ one structure fold into one frame later, so all of them are treated alike here.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from functools import partial
 
-from tensorgami.ir import LOOP, MODELS, ROOT, Edge, Graph, Group, Node, NumberType
+from tensorgami.ir import DETAIL, KEPT, LOOP, MODELS, ROOT, Edge, Graph, Group, Node, NumberType
 from tensorgami.ir.formula import (
     CONSTANT,
     FUNCTIONS,
     JOINED,
+    MIXING,
     OPERANDS,
     REDUCTIONS,
+    WRITES,
     Formula,
     formula_of,
     is_arithmetic,
+    is_value,
     leaves,
 )
 from tensorgami.transforms.arithmetic import CURVED
 from tensorgami.transforms.base import (
+    COLLECTS,
     FROM_ZERO,
+    NEUTRAL,
+    WEIGHTS,
+    agreed,
+    begun_with,
     collapse,
+    is_trained,
     numbers_in,
+    passed,
     rebuild,
     summary_node,
+    twins_in,
     ways,
 )
 from tensorgami.transforms.cleanup import (
     CONVERSIONS,
     LOOKUPS,
-    WEIGHTS,
     WHOLE,
     computes,
     constants,
     is_module,
-    is_trained,
-    passed,
     with_constants,
 )
-from tensorgami.transforms.collapse import content_category
-from tensorgami.vocabulary import CONTAINERS, EdgeKind, OpCategory
+from tensorgami.transforms.collapse import content_category, to_the_next_pass
+from tensorgami.transforms.writes import taken
+from tensorgami.vocabulary import CONTAINERS, EdgeKind, OpCategory, is_registered
 
 C = OpCategory
 #: Operations that make a layer, if they have trained weights
@@ -63,16 +72,17 @@ LAYERS = frozenset({C.CONV, C.LINEAR, C.NORM, C.EMBEDDING})
 #: These are always drawn: layers without weights, noise, a loss
 SHOWN = frozenset({C.RECURRENT, C.ATTENTION, C.RESAMPLE, C.STOCHASTIC, C.LOSS, C.IO})
 #: What a module of the user's own is by its name, where the importer does not know
-NAMED = ((("posit", "fourier", "sinusoid", "rotary"), C.EMBEDDING), (("pool",), C.RESAMPLE))
-
-#: Operations that take entries of their first tensor where the others say,
-TAKES = LOOKUPS | {"masked_select", "masked_fill", "repeat_interleave"}
-#: that put the last one there,
-PUTS = frozenset(
-    """setitem scatter scatter_add index_add index_copy index_put masked_scatter""".split()
+NAMED = (
+    (("posit", "fourier", "sinusoid", "rotary", "embed"), C.EMBEDDING),
+    (("pool", "aggregat"), C.RESAMPLE),
 )
+#: These names say less than what is inside. einops has the first
+WRAPPERS = frozenset({"Reduce", "Lambda", "LambdaLayer"})
+
+#: Operations that take entries of their first tensor where the others say
+TAKES = LOOKUPS | {"masked_select", "masked_fill", "repeat_interleave"}
 #: and that read nothing but an index or a mask
-READS = frozenset({"nonzero", "argwhere", "one_hot", "embedding"})
+READS = frozenset({"nonzero", "argwhere", "one_hot", "embedding", "bincount"})
 BOOL = NumberType.BOOL
 #: Conversions to decimal numbers
 DECIMAL = frozenset({"float", "double", "half", "bfloat16"})
@@ -84,23 +94,6 @@ def _op(node: Node) -> str:
     return node.op.rstrip("_")
 
 
-def _twins(graph: Graph) -> list[tuple[str, ...]]:
-    """Operations at the same place in copies that do the same."""
-    found: list[tuple[str, ...]] = []
-    for repeat in graph.repeats:
-        copies = [graph.nodes_under(g) for g in repeat.groups]
-        if len({tuple(n.op for n in copy) for copy in copies}) == 1:
-            found += [tuple(n.id for n in place) for place in zip(*copies, strict=True)]
-    return found
-
-
-def _agreed(chosen: set[str], twins: Iterable[tuple[str, ...]]) -> set[str]:
-    """Those of ``chosen`` whose twins are chosen, too."""
-    while split := {n for same in twins if 0 < len(chosen & {*same}) < len(same) for n in same}:
-        chosen = chosen - split
-    return chosen
-
-
 # --------------------------------------------------------------------------- custom layers
 
 
@@ -109,8 +102,10 @@ class CloseCustomLayers:
     its name: an ``RMSNorm``, a rotary embedding, an activation.
 
     It stays open if there is a better way to say what it does: if it only wraps an activation or
-    a dropout, or if it is one ``+`` or ``‖`` of different tensors (positions added to the data).
-    One that makes a mask or an index stays open, too, so that the next steps can hide it."""
+    a dropout, or if it is one ``+`` or ``‖`` of different tensors (learned positions, added to the
+    data).
+    One that makes a mask or an index stays open, too, so that the next steps can hide it. And so
+    does one that the user wants to look into (``Group.open``), with the modules around it."""
 
     name = "close-custom-layers"
 
@@ -128,6 +123,9 @@ class CloseCustomLayers:
             elif n.category in (C.OTHER, C.MERGE, *LAYERS):
                 for g in around:
                     computing.setdefault(g, []).append(n)
+        for g in graph.groups:
+            if g.open:
+                layered.update((g.id, *(outer.id for outer in graph.ancestors(g.id))))
         own = {
             g.id
             for g in graph.groups
@@ -135,16 +133,19 @@ class CloseCustomLayers:
             and self._is_custom(graph, g)
             and self._needs_name(graph, g, computing[g.id])
         }
-        units, removed = {}, set()
+        units, removed, back = {}, set(), set()
         for g in graph.groups:
             if g.id in own and own.isdisjoint(a.id for a in graph.ancestors(g.id)):
                 members = {n.id for n in graph.nodes_under(g.id)}
                 units[g.id] = members, partial(self._box, graph, g, members)
                 removed |= {child.id for child in graph.children(g.id)}
-        return collapse(graph, units, removed_groups=removed) if units else graph
+                back.update(to_the_next_pass(graph, g, members))
+        return collapse(graph, units, removed_groups=removed, back=back) if units else graph
 
     @staticmethod
     def _is_layer(node: Node, reads: list[Edge], weights: set[str]) -> bool:
+        if KEPT in node.params:
+            return True  # its box tells more than the name of the module
         if is_module(node):  # any module that is one operation, but for these
             return node.category not in (C.ACTIVATION, C.REGULARIZATION, C.RESHAPE)
         of_weights = is_trained(node) or any(
@@ -155,7 +156,7 @@ class CloseCustomLayers:
     @staticmethod
     def _is_custom(graph: Graph, group: Group) -> bool:
         model = group.parent is None or (group.parent == ROOT and MODELS in graph.metadata)
-        return not model and group.type_name not in CONTAINERS and group.type_name != LOOP
+        return not model and group.type_name not in CONTAINERS | WRAPPERS | {LOOP}
 
     @staticmethod
     def _needs_name(graph: Graph, group: Group, computing: list[Node]) -> bool:
@@ -169,18 +170,24 @@ class CloseCustomLayers:
         ]
         if gives and WHOLE.issuperset(gives):
             return False
-        if len(computing) > 1 or computing[0].category is not C.MERGE:
+        one, *others = computing
+        if others or one.category is not C.MERGE:
             return True
+        if any(is_value(value) and value != 0 for value in one.params.get(OPERANDS, ())):
+            return True  # the constant that it adds is no tensor in the figure
         tables = sum(n.category is C.TENSOR and not graph.in_edges(n.id) for n in members)
-        tensors = {(e.source, e.source_port) for e in _entries(graph, ids)}
-        return len(graph.in_edges(computing[0].id)) != len(tensors) + tables
+        comes = *_entries(graph, ids), *to_the_next_pass(graph, group, ids)
+        tensors = {(e.source, e.source_port, e.kind) for e in comes}
+        return len(graph.in_edges(one.id)) != len(tensors) + tables
 
     @staticmethod
     def _box(graph: Graph, g: Group, members: set[str], exits: list[Tensor]) -> Node:
-        name = g.type_name.lower()
+        name, holds = g.type_name.lower(), content_category(graph, g.id)
         category = g.category or next(
             (category for words, category in NAMED if any(w in name for w in words)), None
         )
+        if is_registered(holds):  # Fourier transforms, and not the features of that name
+            category = g.category or holds
         if category is None and _is_activation(graph, members, exits):
             category = C.ACTIVATION
         return summary_node(
@@ -188,7 +195,7 @@ class CloseCustomLayers:
             f"<{g.id}>",
             exits,
             op=g.type_name,
-            category=category or content_category(graph, g.id),
+            category=category or holds,
             group=g.id,
             label=g.label,
             module=g.module,
@@ -216,10 +223,9 @@ def _is_activation(graph: Graph, members: set[str], exits: list[Tensor]) -> bool
     if before != after:
         return False
     nodes = [n for n in map(graph.node, members) if n.category is not C.REGULARIZATION]
-    mixes = REDUCTIONS | JOINED | {"cumsum", "cumprod", "argmax", "argmin"}
     alone = all(
         n.category is C.ACTIVATION
-        or (is_arithmetic(n) and _op(n) not in mixes)
+        or (is_arithmetic(n) and _op(n) not in MIXING | JOINED)
         or (n.category is C.TENSOR and not graph.in_edges(n.id))
         or _op(n) in ("where", "masked_fill")
         for n in nodes
@@ -238,12 +244,18 @@ class RemoveComputedConstants:
     arithmetic: ``+ eye``.
 
     A table that is added to the data or put beside it stays, as a source named by its functions
-    (``sin, cos``), and so does a constant that the model returns."""
+    (``sin, cos``), and so does a constant that the model returns.
+
+    Copies agree on what is a constant, so that they can still fold. Once they are ``folded``,
+    each that is left is drawn for itself."""
 
     name = "remove-computed-constants"
 
+    def __init__(self, *, folded: bool = False) -> None:
+        self.folded = folded
+
     def apply(self, graph: Graph) -> Graph:
-        twins = _twins(graph)
+        twins = [] if self.folded else twins_in(graph)
         gone = self._constants(graph, twins)
         tables = {
             e.source
@@ -254,7 +266,7 @@ class RemoveComputedConstants:
         for n in graph.nodes:
             if n.id in gone - tables:
                 values[n.id] = self._value(graph, n, values)
-        single = _agreed({n.id for n in graph.nodes if self._is_left(graph, n, values)}, twins)
+        single = agreed({n.id for n in graph.nodes if self._is_left(graph, n, values)}, twins)
         if not (gone or single):
             return graph
         nodes = []
@@ -264,6 +276,12 @@ class RemoveComputedConstants:
             if n.id in tables:
                 label = ", ".join(self._made_with(graph, n.id))
                 n = dataclasses.replace(n, category=C.TENSOR, label=label, params={})
+            elif COLLECTS in n.params and _op(n) in NEUTRAL:
+                reads = [values.get(e.source) for e in graph.in_edges(n.id)]
+                if reads.count(None) == 1 < len(reads):  # no note is needed which one brings all
+                    params = {k: v for k, v in n.params.items() if k != DETAIL}
+                    n = dataclasses.replace(n, params=params)
+                n = begun_with(n, [value for value in reads if value is not None])
             else:
                 n = with_constants(graph, n, values)
             nodes.append(dataclasses.replace(n, category=C.OTHER) if n.id in single else n)
@@ -274,14 +292,17 @@ class RemoveComputedConstants:
     def _constants(graph: Graph, twins: list[tuple[str, ...]]) -> set[str]:
         """What is made of constants alone, in every copy."""
         only_here: set[str] = set()  # in one copy, but not in others
-        while (found := constants(graph, only_here)) != (left := _agreed(found, twins)):
+        while (found := constants(graph, only_here)) != (left := agreed(found, twins)):
             only_here |= found - left
         return found
 
     @staticmethod
     def _is_left(graph: Graph, node: Node, values: Mapping[str, Formula]) -> bool:
         """Is it a merge with constants, and just one tensor?"""
-        if node.category is not C.MERGE or node.id in values or FROM_ZERO in node.params:
+        stays = {FROM_ZERO, KEPT} & {*node.params}
+        if COLLECTS in node.params:  # ``+`` for all steps, and then ``+ 1``; but ``0 ‖ x``
+            stays = _op(node) not in JOINED or OPERANDS not in node.params
+        if node.category is not C.MERGE or node.id in values or stays:
             return False
         sources = [e.source for e in graph.in_edges(node.id)]
         noted = node.params.get(OPERANDS, (None,))
@@ -359,7 +380,7 @@ class RemoveIndexArithmetic:
         found: set[str] = set()
         for n in graph.nodes:
             reads, uses = graph.in_edges(n.id), graph.out_edges(n.id)
-            if not reads or not computes(n) or n.params.get("weights"):
+            if not reads or not computes(n) or n.params.get("weights") or KEPT in n.params:
                 continue
             if any(e.kind is not EdgeKind.DATA for e in (*reads, *uses)):
                 continue
@@ -373,7 +394,7 @@ class RemoveIndexArithmetic:
             converts = _op(n) in CONVERSIONS.values()
             if n.id in masks or ((converts or takes <= WHOLE) and gives <= WHOLE):
                 found.add(n.id)
-        twins = _twins(graph)
+        twins = twins_in(graph)
         while True:
             hidden = set(found)
             for n in reversed(graph.nodes):
@@ -382,7 +403,7 @@ class RemoveIndexArithmetic:
                     many = len(graph.in_edges(n.id)) > 1 and len({e.target for e in uses}) > 1
                     if many or not all(e.target in hidden or _chooses(graph, e) for e in uses):
                         hidden.discard(n.id)
-            hidden = _agreed(hidden, twins)
+            hidden = agreed(hidden, twins)
             if hidden == found:
                 return found
             found = hidden
@@ -397,19 +418,19 @@ def _chooses(graph: Graph, edge: Edge) -> bool:
         return True  # weight[i]
     decimal = any(step[0] in DECIMAL for step in steps)
     whole = graph.node(edge.source).type_of(edge.source_port) in WHOLE and not decimal
-    brought = graph.in_edges(reader.id)
-    place = brought.index(edge)
-    if reader.category is C.ATTENTION:
-        return whole or place > 0  # a mask may be written in decimals: 0 and −∞
+    if reader.category is C.ATTENTION:  # a mask may be written in decimals: 0 and −∞
+        return whole or graph.in_edges(reader.id)[0] != edge
     if not computes(reader):
         return whole and not reader.is_output
     if op in READS or (reader.category is C.EMBEDDING and op in LOOKUPS):
         return True
-    if op in TAKES | PUTS and whole and reader.type_of(0) not in WHOLE:
+    if op in TAKES | WRITES and whole and reader.type_of(0) not in WHOLE:
         return True  # what is chosen from is no whole number
-    if OPERANDS in reader.params or reader.params.get("weights"):
-        return False  # its operands are not all here, so the place of one tells nothing
+    tensors = taken(graph, reader)
+    if tensors is None:
+        return False
+    place = tensors.index(edge)
     if op == "where":
         return place == 0
-    last = len(brought) - (op in PUTS and len(brought) > 2)
-    return op in TAKES | PUTS and 0 < place < last
+    puts = len(tensors) > 2 or (op == "setitem" and "value" not in reader.params)
+    return op in TAKES | WRITES and 0 < place < len(tensors) - (op in WRITES and puts)

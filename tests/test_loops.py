@@ -581,6 +581,30 @@ def test_a_closed_module_keeps_its_arrow_to_the_next_pass():
         assert states(g) == [("Step", "Step")] * arrows
 
 
+def test_a_module_without_layers_keeps_its_arrow_to_the_next_pass():
+    """Here ``h`` and ``skip`` begin with a tensor each, and are one from then on. The module is a
+    ``+`` of two tensors, or one box with its name."""
+
+    class Mix(nn.Module):
+        def forward(self, a, b):
+            return torch.tanh(a) * b + b
+
+    class Add(nn.Module):
+        def forward(self, a, b):
+            return a + b
+
+    def run(net, h, skip):
+        for layer, join in zip(net.layers, net.joins, strict=True):
+            h = skip = join(layer(h), skip)
+        return h
+
+    for kind, box in ((Mix, "Mix"), (Add, "add")):
+        net = Net(run, layers=copies(6, lambda: nn.Linear(8, 8)), joins=copies(6, kind))
+        g = drawn(net, torch.randn(1, 8), torch.randn(1, 8))
+        assert folds(g) == [(6, LAYERS, ["Linear", box])]
+        assert sorted(states(g)) == [(box, "Linear"), (box, box)]
+
+
 def test_a_closed_module_hides_the_loops_inside_it():
     class Reader(nn.Module):
         def __init__(self) -> None:

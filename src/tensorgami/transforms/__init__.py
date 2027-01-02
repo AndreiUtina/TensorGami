@@ -15,7 +15,6 @@ from tensorgami.transforms.bookkeeping import (
 )
 from tensorgami.transforms.cleanup import (
     FoldIntoPrevious,
-    JoinIndexedSums,
     PruneEmptyGroups,
     RemoveConstants,
     RemoveDeadEnds,
@@ -25,8 +24,10 @@ from tensorgami.transforms.cleanup import (
 from tensorgami.transforms.collapse import CollapseCells, CollapseGroups, CollapseToSystem
 from tensorgami.transforms.levels import Depth, Level, details, pipeline_for, simplify
 from tensorgami.transforms.loops import FoldLoops
+from tensorgami.transforms.naming import NameOperations
 from tensorgami.transforms.recurrence import DetectRecurrence
 from tensorgami.transforms.repeats import DetectLayerRepeats, FoldRepeats
+from tensorgami.transforms.writes import JoinIndexedSums, JoinParts
 
 __all__ = [
     "CloseCustomLayers",
@@ -42,7 +43,9 @@ __all__ = [
     "GraphTransform",
     "JoinArithmetic",
     "JoinIndexedSums",
+    "JoinParts",
     "Level",
+    "NameOperations",
     "Pipeline",
     "PruneEmptyGroups",
     "RemoveComputedConstants",

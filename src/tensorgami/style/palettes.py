@@ -4,7 +4,8 @@ A palette gives each kind of operation a base colour; the fill is a tint of it l
 the style's text to keep a contrast of at least 4.5 : 1, the outline the colour itself (darkened
 where needed to show on the background, 3 : 1), and the coloured wires (recurrent state,
 sampling, training) take their category's outline. Shapes, fonts and the neutral categories
-(inputs, tensors, merges, reshapes) stay the style's. Palettes combine with variants:
+(inputs, tensors, merges, reshapes) stay the style's. A category that somebody added keeps its
+colour, as light and as strong as the others. Palettes combine with variants:
 ``tg.draw(model, x, style="origami", palette="colorblind", variant="dark")``.
 
 * ``colorblind``: Okabe & Ito's palette (2008), the usual recommendation for scientific figures
@@ -26,6 +27,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
+from tensorgami.style.categories import OUTLINE, retinted
 from tensorgami.style.color import BLACK, WHITE, Color
 from tensorgami.style.glyphs import TextRole
 from tensorgami.style.theme import Theme
@@ -126,24 +128,13 @@ PALETTES: dict[str, Palette] = {
     )
 }
 
-OUTLINE = 3.05  # outlines against the background: WCAG's 3 : 1, with room for rounding (greys)
-
 #: coloured wires take the outline of their category
 _WIRES = {EdgeKind.STATE: C.RECURRENT, EdgeKind.STOCHASTIC: C.STOCHASTIC, EdgeKind.TRAINING: C.LOSS}
 
 
 def _darkened(color: Color, background: Color, ratio: float) -> Color:
     """``color`` mixed with as little black as reaches ``ratio`` against ``background``."""
-    if color.contrast_ratio(background) >= ratio:
-        return color
-    low, high = 0.0, 1.0
-    for _ in range(20):
-        mid = (low + high) / 2
-        if color.mix(BLACK, mid).contrast_ratio(background) >= ratio:
-            high = mid
-        else:
-            low = mid
-    return color.mix(BLACK, high)
+    return color.mixed_until(BLACK, lambda c: c.contrast_ratio(background) >= ratio)
 
 
 def _fill(base: Color, tint: float, texts: list[Color], theme: Theme, opacity: float) -> Color:
@@ -181,7 +172,8 @@ def apply_palette(theme: Theme, name: str) -> Theme:
             edges[kind] = dataclasses.replace(
                 edges[kind], color=_darkened(color, theme.background, OUTLINE)
             )
-    return dataclasses.replace(theme, name=f"{theme.name}, {name}", nodes=nodes, edges=edges)
+    name = f"{theme.name}, {name}"
+    return retinted(dataclasses.replace(theme, name=name, nodes=nodes, edges=edges))
 
 
 def available_palettes() -> list[str]:

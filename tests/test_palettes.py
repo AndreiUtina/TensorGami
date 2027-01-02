@@ -13,7 +13,7 @@ from tensorgami.style import (
     load_style,
 )
 from tensorgami.style.palettes import PALETTES
-from tensorgami.vocabulary import EdgeKind, OpCategory
+from tensorgami.vocabulary import FOURIER, EdgeKind, OpCategory
 
 VARIANTS = [None, "dark", "greyscale", ["dark", "greyscale"]]
 
@@ -43,7 +43,7 @@ def test_a_palette_recolours_the_operations_only(style, palette):
             before.opacity,
             before.text,
         )
-        if category not in PALETTES[palette].colors:  # inputs, tensors, merges, reshapes …
+        if category not in (*PALETTES[palette].colors, FOURIER):  # inputs, merges, reshapes …
             assert card == before
         else:  # opaque or seen through a translucent card, the text stays readable
             detail = coloured.font(TextRole.DETAIL).color

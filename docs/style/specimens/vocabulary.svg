@@ -93,6 +93,9 @@
     <g class="tg-node tg-loss" data-id="legend:16:loss">
       <rect x="427.3" y="140" width="30" height="16" rx="6" fill="#fecaca" stroke="#b91c1c" stroke-width="1.25" stroke-linejoin="round"/>
     </g>
+    <g class="tg-node tg-fourier" data-id="legend:17:fourier">
+      <rect x="427.3" y="164" width="30" height="16" rx="6" fill="#cde694" stroke="#5b7a12" stroke-width="1.25" stroke-linejoin="round"/>
+    </g>
     <g class="tg-node tg-conv" data-id="op">
       <rect x="28" y="270" width="124" height="48" rx="6" fill="#bfdbfe" stroke="#1d4ed8" stroke-width="1.25" stroke-linejoin="round"/>
       <text x="90" y="290.95" font-family="'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="12" font-weight="600" text-anchor="middle" fill="#0f172a">Conv 3×3</text>
@@ -175,6 +178,7 @@
     <text x="465.3" y="103.67" font-family="'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10.5" fill="#0f172a">Embedding</text>
     <text x="465.3" y="127.67" font-family="'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10.5" fill="#0f172a">Sampling / noise</text>
     <text x="465.3" y="151.68" font-family="'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10.5" fill="#0f172a">Loss / objective</text>
+    <text x="465.3" y="175.68" font-family="'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10.5" fill="#0f172a">Fourier transform</text>
     <text x="24" y="227.85" font-family="'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="11" font-weight="600" fill="#334155">Shapes — outline encodes the kind of element</text>
     <text x="90" y="369.68" font-family="'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10.5" font-style="italic" text-anchor="middle" fill="#475569">operation / layer</text>
     <text x="240" y="369.68" font-family="'Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10.5" font-style="italic" text-anchor="middle" fill="#475569">data (I/O, tensor)</text>

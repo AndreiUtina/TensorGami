@@ -16,7 +16,6 @@ from tensorgami.transforms.bookkeeping import (
 )
 from tensorgami.transforms.cleanup import (
     FoldIntoPrevious,
-    JoinIndexedSums,
     PruneEmptyGroups,
     RemoveConstants,
     RemoveDeadEnds,
@@ -25,8 +24,10 @@ from tensorgami.transforms.cleanup import (
 )
 from tensorgami.transforms.collapse import CollapseCells, CollapseGroups, CollapseToSystem
 from tensorgami.transforms.loops import FoldLoops
+from tensorgami.transforms.naming import NameOperations
 from tensorgami.transforms.recurrence import DetectRecurrence
 from tensorgami.transforms.repeats import DetectLayerRepeats, FoldRepeats
+from tensorgami.transforms.writes import JoinIndexedSums, JoinParts
 
 
 class Level(IntEnum):
@@ -92,10 +93,16 @@ def details(graph: Graph) -> list[Level | Depth]:
 
 
 def pipeline_for(
-    level: int | str | Depth = Level.LAYERS, *, fold_layers: bool = True, fold_time: bool = True
+    level: int | str | Depth | None = Level.LAYERS,
+    *,
+    fold_layers: bool = True,
+    fold_time: bool = True,
 ) -> Pipeline:
-    """The transforms for a level. ``fold_layers``: draw ×N stacks once; ``fold_time``: draw
-    a recurrent cell once with a state loop (False keeps time steps unrolled)."""
+    """The transforms for a level (None: none, the graph is drawn as it was built).
+    ``fold_layers``: draw ×N stacks once; ``fold_time``: draw a recurrent cell once with a state
+    loop (False keeps time steps unrolled)."""
+    if level is None:
+        return Pipeline([])
     level = Level.parse(level)
     if level is Level.SYSTEM:
         return Pipeline([CollapseToSystem()])
@@ -117,7 +124,7 @@ def pipeline_for(
         depth,
         layers=fold_layers,
         time=fold_time,
-        closed=CollapseCells().categories,
+        closed=CollapseCells().closes,
         then=Pipeline([*tidy, JoinArithmetic()]),
     )
     tidy = [
@@ -125,22 +132,30 @@ def pipeline_for(
         RemoveLayoutOps(),
         RemoveConstants(),
         *([loops] if fold_layers or fold_time else []),
+        JoinParts(),
         *tidy,
+    ]
+    last = [
+        RemoveDeadEnds(folded=True),
+        RemoveZeroSums(folded=True),
+        RemoveComputedConstants(folded=True),
+        JoinArithmetic(),
+        NameOperations(),
     ]
     layers = [RepeatKind.LAYERS] if fold_layers else []
     time = [RepeatKind.TIME] if fold_time else []
     if level is Level.LAYERS:
         fold = [FoldRepeats(layers + time)] if layers + time else []
-        return Pipeline([*detect, *tidy, *fold, JoinArithmetic()])
+        return Pipeline([*detect, *tidy, *fold, *last])
     # a stage says how many layers it holds: count them before its equal layers fold into one
     once = [FoldRepeats(time)] if time else []
     stages = [CollapseGroups(depth), *([FoldRepeats(layers)] if layers else [])]
-    return Pipeline([*detect, *tidy, *once, *stages, PruneEmptyGroups(), JoinArithmetic()])
+    return Pipeline([*detect, *tidy, *once, *stages, PruneEmptyGroups(), *last])
 
 
 def simplify(
     graph: Graph,
-    level: int | str | Depth = Level.LAYERS,
+    level: int | str | Depth | None = Level.LAYERS,
     *,
     fold_layers: bool = True,
     fold_time: bool = True,

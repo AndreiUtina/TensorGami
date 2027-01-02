@@ -3,37 +3,43 @@
 from __future__ import annotations
 
 import re
-import sys
-import warnings
 from collections.abc import Mapping
-from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import torch
 from torch import nn
 
-from tensorgami.importers.base import ImporterError, UnclassifiedOpWarning
-from tensorgami.importers.torch.catalog import LEAF_MODULES, SHAPE_ONLY
-from tensorgami.importers.torch.convert import (
-    ConversionReport,
-    GraphConverter,
-    call_store,
-    storage_key,
+from tensorgami.importers.base import ImporterError
+from tensorgami.importers.overrides import Overrides
+from tensorgami.importers.report import TraceReport, warn
+from tensorgami.importers.torch.catalog import LEAF_MODULES, SHAPE_ONLY, canonical
+from tensorgami.importers.torch.compiled import (
+    as_written,
+    class_names,
+    plain_path,
+    unwrapped,
+    watched,
 )
+from tensorgami.importers.torch.convert import GraphConverter, call_store, storage_key
 from tensorgami.importers.torch.isolation import isolated, model_device
 from tensorgami.importers.torch.nested import labelled, to_device
-from tensorgami.importers.torch.overrides import Overrides
-from tensorgami.importers.torch.recorder import Recorder, mro_names
+from tensorgami.importers.torch.recorder import Recorder
 from tensorgami.ir import Graph
 from tensorgami.ir.activations import ActivationStore
+
+
+class Trace(NamedTuple):
+    graph: Graph
+    activations: ActivationStore | None
+    report: TraceReport
 
 
 class TorchImporter:
     """Captures a ``torch.nn.Module`` by running it once on an example input.
 
-    ``overrides`` sets category, label or leaf-ness per module path or class name (see
-    :mod:`~tensorgami.importers.torch.overrides`); ``leaf_types`` adds module classes that are
-    drawn as single operations without tracing their internals.
+    ``overrides`` sets category, label or leaf-ness per module path, class name or function (see
+    :mod:`~tensorgami.importers.overrides`); ``leaf_types`` adds module classes that are drawn as
+    single operations without tracing their internals.
     """
 
     def __init__(
@@ -46,50 +52,69 @@ class TorchImporter:
         self._leaf_types = tuple(leaf_types)
 
     def import_model(self, model: nn.Module, example_input: Any) -> Graph:
-        return self._run(model, example_input, activations=False)[0]
+        graph, _, report = self.run(model, example_input)
+        warn(report)
+        return graph
 
     def import_with_activations(
         self, model: nn.Module, example_input: Any
     ) -> tuple[Graph, ActivationStore]:
         """The graph, and what every operation and module call produced on the example
         input (summaries: see :mod:`tensorgami.activations`)."""
-        graph, store = self._run(model, example_input, activations=True)
+        graph, store, report = self.run(model, example_input, activations=True)
         assert store is not None
+        warn(report)
         return graph, store
 
-    def _run(
-        self, model: nn.Module, example_input: Any, *, activations: bool
-    ) -> tuple[Graph, ActivationStore | None]:
+    def run(self, model: nn.Module, example_input: Any, *, activations: bool = False) -> Trace:
+        """All of it, and without a warning: what there is to say is in the report."""
         if isinstance(model, type) and issubclass(model, nn.Module):
             raise ImporterError(
                 f"got the class {model.__name__}, not a model: create it first, "
                 f"e.g. {model.__name__}(), and pass that"
             )
+        if type(model).__name__ == "ExportedProgram":  # of torch.export
+            model = model.module()
         if not isinstance(model, nn.Module):
             raise ImporterError(f"expected a torch.nn.Module, got {type(model).__name__}")
+        model = unwrapped(model)
         example_input = to_device(example_input, model_device(model))
-        recorder = Recorder(model, self._is_leaf, capture=activations)
+        overrides = self._overrides.within(
+            paths=[plain_path(path) for path, _ in model.named_modules()],
+            classes=[cls for m in model.modules() for cls in class_names(m)],
+            canonical=canonical,
+        )
+
+        def is_leaf(module: nn.Module, path: str) -> bool:
+            return self._is_leaf(overrides, module, path)
+
+        recorder = Recorder(model, is_leaf, capture=activations)
         try:
-            with isolated(model), recorder, recorder.mode():
+            with (
+                isolated(model),
+                as_written(model),
+                watched(model, recorder.on_script),
+                recorder,
+                recorder.mode(),
+            ):
                 output = _call(model, example_input)
         except Exception as exc:  # noqa: BLE001 - re-raised with an explanation
             raise ImporterError(_explain(model, example_input, exc)) from exc
 
-        converter = GraphConverter(self._overrides, activations=activations)
+        converter = GraphConverter(overrides, activations=activations)
         graph, report = converter.convert(
             recorder,
             _inputs(example_input, recorder),
             _outputs(output),
-            name=type(model).__name__,
-            root_type=type(model).__name__,
+            classes=class_names(model),
             metadata={"framework": "torch", "torch_version": torch.__version__},
         )
-        _warn(report)
-        return graph, call_store(graph, converter, recorder) if activations else None
+        store = call_store(graph, converter, recorder) if activations else None
+        return Trace(graph, store, report)
 
-    def _is_leaf(self, module: nn.Module, path: str) -> bool:
-        names = mro_names(module)
-        override = self._overrides.lookup(path, names)
+    def _is_leaf(self, overrides: Overrides, module: nn.Module, path: str) -> bool:
+        names = class_names(module)
+        override = overrides.lookup(path, names)
         if override.leaf is not None:
             return override.leaf
         if self._leaf_types and isinstance(module, self._leaf_types):
@@ -160,7 +185,7 @@ def _shapes(obj: Any) -> str:
 def _explain(model: nn.Module, example_input: Any, exc: Exception) -> str:
     text = f"{type(exc).__name__}: {exc}".strip()
     lines = [
-        f"running {type(model).__name__} on the example input failed:",
+        f"running {class_names(model)[0]} on the example input failed:",
         f"  {text.splitlines()[0] if text else type(exc).__name__}",
         f"  example input: {_shapes(example_input)}",
     ]
@@ -184,37 +209,3 @@ def _explain(model: nn.Module, example_input: Any, exc: Exception) -> str:
     if isinstance(example_input, list):
         lines.append("  note: a list is passed as one argument; use a tuple for several")
     return "\n".join(lines)
-
-
-_PACKAGE = str(Path(__file__).parents[2])  # src/tensorgami
-
-
-def _user_stacklevel() -> int:
-    """The ``stacklevel`` that points a warning from :func:`_warn` at the first frame outside
-    Tensorgami: the user's ``tg.draw(...)`` or ``trace(...)`` line."""
-    level, frame = 1, sys._getframe(1)  # stacklevel 1 is the caller of warnings.warn: _warn
-    while frame is not None and frame.f_code.co_filename.startswith(_PACKAGE):
-        level, frame = level + 1, frame.f_back
-    return level
-
-
-def _warn(report: ConversionReport) -> None:
-    stacklevel = _user_stacklevel()
-    if report.unclassified:
-        listed = ", ".join(f"{op} ×{n}" for op, n in sorted(report.unclassified.items()))
-        warnings.warn(
-            UnclassifiedOpWarning(
-                f"{len(report.unclassified)} operation type(s) are not in Tensorgami's "
-                f"catalogue and are drawn as 'other': {listed}. Set a category with "
-                f"overrides={{'<module or class>': {{'category': '...'}}}} if they matter."
-            ),
-            stacklevel=stacklevel,
-        )
-    if report.fused:
-        warnings.warn(
-            UnclassifiedOpWarning(
-                f"fused operation(s) {sorted(report.fused)} hide the structure inside them "
-                "(e.g. the Transformer fast path); the figure shows them as single boxes."
-            ),
-            stacklevel=stacklevel,
-        )

@@ -13,7 +13,7 @@ Status: ✅ done · 🔶 waiting on user · ⬜ not started (as in the [roadmap]
 | 3 | [Fit any network on the page](#3-fit-any-network-on-the-page) | complex networks, visual quality | L | ✅ |
 | 4 | [Fold parallel branches and loops](#4-fold-parallel-branches-and-loops) | complex networks | M | ✅ |
 | 5 | [Hide the bookkeeping](#5-hide-the-bookkeeping) | complex and unusual networks | L | ✅ |
-| 6 | [Open the vocabulary](#6-open-the-vocabulary) | unusual networks | M | ⬜ |
+| 6 | [Open the vocabulary](#6-open-the-vocabulary) | unusual networks | M | ✅ |
 | 7 | [Shared weights, 1-D and 3-D volumes](#7-shared-weights-1-d-and-3-d-volumes) | unusual networks | M | ⬜ |
 | 8 | [Sharper drawing](#8-sharper-drawing) | visual quality | M | ⬜ |
 | 9 | [Plot style](#9-plot-style) | plots | M | ⬜ |
@@ -175,16 +175,36 @@ skips those 14.
 
 ### 6. Open the vocabulary
 
-- **Today:** `overrides` works for modules only, although the warning about unknown operations
-  recommends it for functions too. New categories are rejected, FFT and graph operations have no
-  name of their own, and a TorchScript submodule stops the drawing with an error. Entries that the
-  data picks are called `getitem`, as in the code, and `max` over all points is no pooling.
-- **Change:** one call registers an operation or a category with its colour and shape; overrides
-  work for functions; FFT, graph and sparse operations join the catalogue; a TorchScript submodule
-  is drawn as one closed box; `tg.draw(graph)` accepts a graph built or edited by hand.
-- **Files:** `vocabulary.py`, `importers/torch/`, `style/`, `api/draw.py`, a decision record
-- **Done when:** the graph network and FNO have no "Other operation" box, and an example adds a
-  "message passing" category without touching Tensorgami's code.
+- **Before:** `overrides` worked for modules only, although the warning about unknown operations
+  recommended it for functions too. New categories were rejected, FFT and graph operations had no
+  name of their own, and a TorchScript submodule stopped the drawing with an error. Entries that the
+  data picks were called `getitem`, as in the code, and `max` over all points was no pooling.
+- **Change:** `tg.register_category` adds a category with its colour and shape, for every style and
+  the legend. `tg.register_operation` says what a function or a module is, and `overrides` says it for
+  one figure; `"leaf": False` opens a module that would be one box. Functions go by what they do:
+  "Select", "Aggregate | sum", "Max pooling", "FFT | 2D". A part that TorchScript compiled is one
+  closed box, and `tg.draw(graph)` takes a graph built or edited by hand.
+- **Found on the way, and fixed too:**
+  - Models from `torch.compile` and `torch.export` could not be drawn.
+  - Blocks that begin with their activation were drawn as if it came after the convolution.
+  - What follows the last call of a layer that runs several times, such as a `tanh` after a loop
+    over a cell, was not drawn.
+  - Some folded loops said something else than the network computes: states that reach back two
+    steps, `h − previous h`, two tensors that change places, sums that begin with a constant, results
+    of two steps that one box treats differently, and loops inside loops.
+  - Inner loops of a module that is itself called in a loop were drawn in full. Where a loop does
+    nothing but call one layer, each write of a result (`out[:, t] = h`), and each `cat` to a tensor
+    that grows, had a box of its own.
+- **Files:** new `importers/overrides.py`, `importers/report.py`, `importers/torch/compiled.py`,
+  `ir/names.py`, `style/categories.py`, `transforms/naming.py` and `transforms/writes.py`;
+  `vocabulary.py`, `importers/torch/`, `ir/`, `style/`, `transforms/`, `api/draw.py`,
+  [ADR-0009](adr/0009-open-vocabulary.md)
+- **Result:** the graph network and FNO have no "Other operation" box, and the 30 test networks have 16
+  of them instead of 29, among 1,339 boxes. `examples/graph_network.py` adds "message passing" in two
+  calls. A layer called 10 times whose results are written into a tensor takes 2 boxes instead of 11. In
+  the gallery, FNO changes in every style, and the graph network joins twice: as it is, and with its
+  layers opened. A third check computes a network's outputs from the texts of a figure with folded
+  loops, also loops in loops; it runs on 54,000 loops made up at random.
 - **Commit:** `open the vocabulary to new operations and categories`
 
 ### 7. Shared weights, 1-D and 3-D volumes

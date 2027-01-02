@@ -26,9 +26,10 @@ CHOOSING = frozenset(
 )
 #: then in these what goes there; and these take nothing else
 FILLING = frozenset(
-    "scatter scatter_add index_add index_copy index_put setitem masked_scatter".split()
+    """scatter scatter_add scatter_reduce index_add index_reduce index_copy index_put setitem
+    masked_scatter""".split()
 )
-COUNTING = frozenset({"nonzero", "argwhere", "one_hot", "embedding"})
+COUNTING = frozenset({"nonzero", "argwhere", "one_hot", "embedding", "bincount"})
 LAYERS = frozenset(
     {C.CONV, C.LINEAR, C.NORM, C.ATTENTION, C.RECURRENT, C.EMBEDDING, C.RESAMPLE, C.LOSS}
 )
@@ -92,11 +93,18 @@ def _dead_ends(trace: Graph) -> set[str]:
 # --------------------------------------------------------------------------- wires
 
 
+def _joined(trace: Graph, n: str) -> list[Edge]:
+    """What comes in. ``cat`` makes nothing of a tensor without a number."""
+    edges = trace.in_edges(n)
+    full = [e for e in edges if trace.node(n).op != "cat" or 0 not in e.shape]
+    return full or [*edges]
+
+
 def _brings(trace: Graph, owner: dict[str, str]) -> dict[Tensor, set[Tensor]]:
     """What each tensor is made of: the closest ones that come out of a box."""
     found: dict[Tensor, set[Tensor]] = {}
     for n in trace.nodes:
-        made = [_from_boxes(e, owner, found) for e in trace.in_edges(n.id)]
+        made = [_from_boxes(e, owner, found) for e in _joined(trace, n.id)]
         for port in range(max(len(n.output_shapes), 1)):
             alone = n.op == "broadcast_tensors"  # each of them stays what it is
             found[n.id, port] = made[port] if alone else set().union(*made)
@@ -115,7 +123,7 @@ def _reads(trace: Graph, owner: dict[str, str], but: set[str] = frozenset()) -> 
     brings = _brings(trace, owner)
     reads: Reads = defaultdict(lambda: defaultdict(set))
     for n, box in owner.items():
-        for e in trace.in_edges(n) if n not in but else ():
+        for e in _joined(trace, n) if n not in but else ():
             for source, port in _from_boxes(e, owner, brings):
                 if owner[source] != box:
                     reads[box][owner[source]].add((source, port))
@@ -157,7 +165,7 @@ def _check_hidden(
         if n.id in owner or n.id in fixed | idle:
             continue
         name = f"{n.id} ({n.display_label})"
-        if _only_arranges(trace, n) or _adds_zero(trace, n):
+        if _only_arranges(trace, n) or _adds_zero(trace, n) or _puts_zeros_around(trace, n):
             continue
         if _is_index(trace, n) or n.op.rstrip("_") in CONVERTING:
             if all(_chooses(trace, owner.get(e.target, ""), e) for e in used[n.id]):
@@ -179,7 +187,9 @@ def _only_arranges(trace: Graph, n: Node) -> bool:
             (trace.node(e.target).op, trace.in_edges(e.target)[0]) for e in trace.out_edges(n.id)
         ]
         return all(op.startswith(("linear", "conv")) and e.source != n.id for op, e in readers)
-    return op in ARRANGING or op == "pad" or n.params.get("operands") == (None,)
+    empty = len(trace.in_edges(n.id)) - len(_joined(trace, n.id))
+    alone = n.params.get("operands") == (None,) * (1 + empty)  # ``cat([x])``
+    return op in ARRANGING or op == "pad" or alone
 
 
 def _used(trace: Graph, owner: dict[str, str]) -> dict[str, list[Edge]]:
@@ -201,6 +211,14 @@ def _adds_zero(trace: Graph, n: Node) -> bool:
     """``x + 0`` or ``x + torch.zeros(1)``, but not ``x + x``, which has one wire as well."""
     zeros = [e for e in trace.in_edges(n.id) if "zeros" in trace.node(e.source).op]
     return n.op.rstrip("_") == "add" and (n.params.get("args") == (0,) or len(zeros) == 1)
+
+
+def _puts_zeros_around(trace: Graph, n: Node) -> bool:
+    """``out[:, :8] = x`` where ``out`` holds nothing yet, and the code says where x goes."""
+    edges = trace.in_edges(n.id)
+    if n.op != "setitem" or len(edges) != 2 or "args" not in n.params or "value" in n.params:
+        return False
+    return re.search("zeros|empty", trace.node(edges[0].source).op) is not None
 
 
 def _is_index(trace: Graph, n: Node) -> bool:

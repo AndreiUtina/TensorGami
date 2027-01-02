@@ -63,6 +63,7 @@ class GraphBuilder:
         call_index: int = 0,
         label: str = "",
         category: OpCategory | None = None,
+        open: bool = False,
     ) -> str:
         if group_id in self._groups:
             raise GraphError(f"duplicate group id '{group_id}'")
@@ -76,6 +77,7 @@ class GraphBuilder:
             call_index=call_index,
             label=label,
             category=category,
+            open=open,
         )
         return group_id
 

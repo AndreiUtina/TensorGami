@@ -54,6 +54,19 @@ reserved for data and structure, so the hue-coded operations stand out.
 | `embedding` | Embedding | `#e7d3bd` | `#7c4a1e` | rect | token and positional embeddings |
 | `stochastic` | Sampling / noise | `#f5d0fe` | `#a21caf` dashed | pill | ε ~ N(0, I), sampling nodes |
 | `loss` | Loss / objective | `#fecaca` | `#b91c1c` | rect | reconstruction, KL, adversarial losses |
+| `fourier` | Fourier transform | `#cde694` | `#5b7a12` | rect | FFT, STFT and their inverses |
+
+**Categories of your own.** A field with layers of another kind adds a category with one call
+([ADR-0009](../adr/0009-open-vocabulary.md)), and `fourier` above is made this way:
+
+```python
+tg.register_category("message passing", color="#0dcfff")
+tg.register_operation("index_add", category="message passing")  # or a module class
+```
+
+The fill is a tint of this colour, as light as the other fills, and the outline is as strong as the
+others. Without `color=` the category gets one of three colours that stay apart from all of the
+above. A figure in which an added colour looks like another one warns.
 
 Measured values (the thresholds behind them are enforced by tests, see §9):
 - node label text `#0f172a` reaches ≥ 12.3:1 on every fill, and detail text `#334155` reaches ≥ 7.1:1;
@@ -93,6 +106,8 @@ colour: a convolutional encoder is a `conv` node drawn as a trapezoid.
   a box.
 - **Folded recurrence** uses a small loop with a filled square (■) marking the one-step delay
   (Goodfellow et al.). Unrolled views draw no delay marker, because time is the x-axis.
+- **A frame ×N without an arrow back** says: what comes out at its end goes in again at its start,
+  each tensor where it was made from. Whatever else goes from copy to copy has a green arrow.
 - Arrowheads are 8 × 7 px. Filled heads stand for information, open heads for training
   signals.
 
@@ -128,9 +143,22 @@ Arithmetic is written as in a paper:
   newer, the branch.
 - A weight has its own name (`scale`); `c` is a constant without one.
 - One step after a layer is a part of the layer's detail: `8→8, × scale`.
-- A merge symbol has a note beside it only where it does not say it all: `y − x`, `x + 0.1·y`.
+- A merge symbol has a note beside it only where it does not say it all: `y − x`, `x + 0.1·y`. One
+  that puts together what all steps of a loop make says so if something else comes in as well:
+  `all 4 steps`. If it begins with a constant, that follows as a step, `+ 1`, or has its place in
+  the formula: `0 ‖ x`.
 - A formula has at most 32 characters. A longer one gives way to the number of operations and the
   functions in them: "8 operations", `sum, sqrt`.
+
+Operations are called what they do, where their name in PyTorch is one for programmers:
+
+- "Select" for `x[index]`, "Replace" for `x[index] = new` and "Scatter" if x holds zeros, with the
+  place below: `by index`, `by mask`, `[:, 0]`.
+- "Aggregate" for `index_add` and its kind, with `sum`, `mean` or `max` below.
+- "Mean pooling" for a mean over the places of a picture or the words of a text, and plain `mean`
+  for one that leaves no features.
+- "FFT" and "Inverse FFT", with `2D` below; "Top-k" with `k = 2`; "Upsample" and "Downsample".
+- A name that you give a module or function (`label=`) stands in place of these.
 
 ## 6. Layout
 
@@ -164,6 +192,9 @@ Arithmetic is written as in a paper:
 | **L2 layers** (default) | every layer, activations folded; arithmetic as formulas; no masks, indices or constants | Conv → BN → ReLU → … ⊕ |
 | L3 operators | everything the framework ran | conv2d, sub, div, mul, add |
 | L4 cell internals | gates and point-wise ops, with equations | LSTM / GRU cell |
+
+A graph that somebody built by hand is drawn as it is, with a box for every node, unless a level is
+given.
 
 Between L1 and L2, a large network can close its modules at any depth (`level="depth 3"`).
 `level="auto"` takes the most detail with which the box names keep 7 pt in print or 10 pt on a
@@ -226,6 +257,8 @@ and the residual edges run in a lane on the right.
 - **Custom styles:** copy `default.toml`, change values, then
   `load_style("path/to/mine.toml")`. A theme that breaks a rule (contrast, distinct hues,
   distinct edge styles, completeness) is rejected with a message naming the offending key.
+- **New categories and operations:** `tg.register_category` and `tg.register_operation` (§2). A
+  style file may describe an added category in `[categories."message passing"]`.
 - **New shapes:** register a painter with `PainterRegistry.register(shape, painter)`. The
   renderer and the router need no changes.
 - **New backends** (PDF, TikZ, matplotlib) implement the small `Canvas` protocol.

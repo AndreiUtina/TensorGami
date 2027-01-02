@@ -2,8 +2,10 @@
 
 A texture is drawn with plain lines, dots and rectangles clipped to its area, so the SVG and
 matplotlib canvases render it identically and deterministically. Lines are anchored to the
-page's origin, so the textures of neighbouring boxes line up. Orientations are 45° apart and
-the ink density is about equal across textures (He et al., IEEE TVCG 2024).
+page's origin, so the textures of neighbouring boxes line up; rings and plus signs, which are
+larger, stand in the middle of their area, so that the small ones of a legend show them too.
+Orientations are 45° apart and the ink density is about equal across textures (He et al., IEEE
+TVCG 2024).
 """
 
 from __future__ import annotations
@@ -31,13 +33,14 @@ def engrave(canvas: Canvas, area: Box, texture: Texture, color: Color, metrics: 
         for centre in _dots(area, s, width * 1.1):
             canvas.circle(centre, width * 1.1, Paint(color))
         return
-    if texture is Texture.ZIGZAG:
-        for line in _zigzags(area, s):
-            canvas.polyline(line, ink)
+    if texture is Texture.RINGS:
+        radius = min(s * 0.45, (min(area.w, area.h) - width) / 2)  # smaller in a thin volume
+        for centre in _scattered(area, s * 1.5, radius + width / 2) if radius > 0 else ():
+            canvas.circle(centre, radius, ink)
         return
-    if texture is Texture.DASHES:
-        for a, b in _dashes(area, s):
-            canvas.polyline([a, b], ink)
+    if texture in _LINES:
+        for line in _LINES[texture](area, s):
+            canvas.polyline(line, ink)
         return
     angles = {
         Texture.DIAGONAL: (45,),  # rising to the right: ////
@@ -124,7 +127,41 @@ def _zigzags(area: Box, spacing: float) -> Iterator[list[Point]]:
         row += 1
 
 
-def _dashes(area: Box, spacing: float) -> Iterator[tuple[Point, Point]]:
+def _waves(area: Box, spacing: float) -> Iterator[list[Point]]:
+    """Horizontal waves, 1.25 × ``spacing`` apart and twice as long."""
+    pitch, amplitude, steps = spacing * 1.25, spacing * 0.35, 8
+    step = 2 * pitch / steps
+    places = [step * k for k in range(math.ceil(area.x / step), math.ceil(area.right / step))]
+    places = [area.x, *(x for x in places if x > area.x), area.right]
+    row = math.ceil((area.y + amplitude) / pitch)
+    while row * pitch + amplitude <= area.bottom:
+        y = row * pitch
+        yield [Point(x, y + amplitude * math.sin(math.pi * x / pitch)) for x in places]
+        row += 1
+
+
+def _scattered(area: Box, spacing: float, radius: float) -> Iterator[Point]:
+    """The middles of larger signs in staggered rows, every one wholly inside ``area``, which they
+    fill evenly. In a narrow one they stand left and right by turns."""
+    across, down = area.w - 2 * radius, area.h - 2 * radius
+    shift = min(spacing / 2, across)
+    columns, rows = int((across - shift) / spacing) + 1, int(down / spacing) + 1
+    left = area.cx - (shift + (columns - 1) * spacing) / 2
+    top = area.cy - (rows - 1) * spacing / 2
+    for row in range(rows):
+        for column in range(columns):
+            yield Point(left + column * spacing + shift * (row % 2), top + row * spacing)
+
+
+def _pluses(area: Box, spacing: float) -> Iterator[list[Point]]:
+    """Plus signs, smaller in a thin volume."""
+    arm = min(spacing * 0.4, area.w / 2, area.h / 2)
+    for c in _scattered(area, spacing * 1.5, arm):
+        yield [Point(c.x - arm, c.y), Point(c.x + arm, c.y)]
+        yield [Point(c.x, c.y - arm), Point(c.x, c.y + arm)]
+
+
+def _dashes(area: Box, spacing: float) -> Iterator[list[Point]]:
     """Short horizontal dashes in staggered rows, like brickwork."""
     row = math.ceil(area.y / spacing)
     while row * spacing <= area.bottom:
@@ -134,6 +171,14 @@ def _dashes(area: Box, spacing: float) -> Iterator[tuple[Point, Point]]:
         while x < area.right:
             a, b = max(x, area.x), min(x + spacing, area.right)
             if b - a > 0.5:
-                yield Point(a, y), Point(b, y)
+                yield [Point(a, y), Point(b, y)]
             x += 2 * spacing
         row += 1
+
+
+_LINES = {
+    Texture.ZIGZAG: _zigzags,
+    Texture.WAVES: _waves,
+    Texture.PLUSES: _pluses,
+    Texture.DASHES: _dashes,
+}

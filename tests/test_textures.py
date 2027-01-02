@@ -11,6 +11,7 @@ from layout_checks import check_scene
 from tensorgami.layout import layout
 from tensorgami.render import render_svg
 from tensorgami.render.canvas import Paint
+from tensorgami.render.legend import SWATCH_H, SWATCH_W
 from tensorgami.render.painters import textured
 from tensorgami.render.textures import engrave
 from tensorgami.scene import Box, Node, Point
@@ -65,6 +66,35 @@ def test_every_texture_stays_inside_its_area(texture):
     for centre, radius in canvas.dots:
         assert AREA.x <= centre.x - radius and centre.x + radius <= AREA.right
         assert AREA.y <= centre.y - radius and centre.y + radius <= AREA.bottom
+
+
+@pytest.mark.parametrize("texture", list(Texture))
+def test_a_legend_shows_every_texture(texture):
+    """Wherever its swatch is on the page, which is small."""
+    etching = load_style("etching")
+    conv = dataclasses.replace(etching.nodes[C.CONV], texture=texture)
+    theme = dataclasses.replace(etching, nodes={**etching.nodes, C.CONV: conv})
+    for k in range(40):
+        canvas = Recorder()
+        box = Box(20 + 0.37 * k, 300 + 0.53 * k, SWATCH_W, SWATCH_H)
+        textured(canvas, Node("swatch", box, C.CONV, label=""), theme, box)
+        marks = canvas.lines[:-1] or canvas.dots or canvas.rects  # the last line ends the strip
+        assert marks
+        if texture in (Texture.RINGS, Texture.PLUSES):
+            assert len(marks) >= 2
+
+
+@pytest.mark.parametrize("texture", [Texture.RINGS, Texture.PLUSES])
+@pytest.mark.parametrize(("w", "h"), [(2, 60), (60, 2), (1, 1), (0.6, 5), (3.5, 70), (90, 70)])
+def test_rings_and_pluses_fit_into_thin_volumes(texture, w, h):
+    canvas, area = Recorder(), Box(7.7, 3.1, w, h)
+    engrave(canvas, area, texture, INK, Metrics())
+    ends = [p for line in canvas.lines for p in line]
+    ends += [Point(c.x + r * k, c.y + r * k) for c, r in canvas.dots for k in (-1, 1)]
+    assert ends or w < 1
+    for p in ends:
+        assert area.x - 1e-6 <= p.x <= area.right + 1e-6
+        assert area.y - 1e-6 <= p.y <= area.bottom + 1e-6
 
 
 def test_every_texture_looks_different_and_is_deterministic():

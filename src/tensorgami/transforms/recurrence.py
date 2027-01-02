@@ -6,22 +6,8 @@ import dataclasses
 from collections import defaultdict
 
 from tensorgami.ir import Graph, Repeat, RepeatKind
-from tensorgami.transforms.base import rebuild
+from tensorgami.transforms.base import invocations, rebuild
 from tensorgami.vocabulary import EdgeKind
-
-
-def invocations(graph: Graph, node_id: str) -> dict[str, int]:
-    """Module path → call index for every module invocation a node runs inside, including the
-    node's own leaf module (a ConvLSTM gate in step 2 of layer 0: ``{"cells.0": 2, …}``)."""
-    node = graph.node(node_id)
-    chain: dict[str, int] = {}
-    group = graph.group(node.group)
-    for g in (group, *graph.ancestors(group.id)):
-        if g.parent is not None and g.module:
-            chain[g.module] = g.call_index
-    if node.module:
-        chain[node.module] = node.call_index
-    return chain
 
 
 class DetectRecurrence:

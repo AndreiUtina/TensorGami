@@ -85,7 +85,7 @@ FAR = 1e5  # beyond everything
 #: grid); registered by the modules that define them, framed only if the class says so
 BLOCK_LAYOUTS: dict[str, type] = {}
 
-#: too small for a row of their own: input and output pills, merge circles
+#: too small for a row of their own, like every circle: input and output pills, merges
 SMALL = frozenset({OpCategory.IO, OpCategory.MERGE})
 
 FC = tuple[float, float]  # (flow, cross)
@@ -217,10 +217,7 @@ class _Run:
         self.joined = self._same_ends()
         self.outputs = Counter(node for node, _ in set(self.joined.values()))
         self.exits: dict[int, float] = {}  # edge → how far from the middle of its side it leaves
-        self.texts: dict[str, NodeText] = {n.id: labeler.describe(n) for n in graph.nodes}
-        for n in graph.nodes:  # a tensor volume is named, and shows its shape below
-            if VOLUME in n.params:
-                self.texts[n.id] = NodeText(self.texts[n.id].label, volume_label(n.params[VOLUME]))
+        self.texts: dict[str, NodeText] = {n.id: self._describe(n) for n in graph.nodes}
         self.sizes = self._uniform({n.id: self._node_size(n.id) for n in graph.nodes})
         self.loops: dict[str, list[int]] = defaultdict(list)
         for i, e in enumerate(graph.edges):
@@ -317,6 +314,17 @@ class _Run:
 
     def xy(self, f: float, c: float) -> tuple[float, float]:
         return (f, c) if self.lr else (c, f)
+
+    def _describe(self, node: GraphNode) -> NodeText:
+        """What a box says. A tensor volume is named, and shows its shape below. A circle of a
+        category that somebody added shows that one's symbol, with the operation's name beside
+        it."""
+        text, style = self.labeler.describe(node), self.theme.node_style(node.category)
+        if VOLUME in node.params:
+            return NodeText(text.label, volume_label(node.params[VOLUME]))
+        if style.shape is Shape.CIRCLE and style.symbol:
+            return NodeText(style.symbol, ", ".join(filter(None, (text.label, text.detail))))
+        return text
 
     def _shape(self, node_id: str) -> Shape:
         return self.theme.node_style(self.g.node(node_id).category).shape
@@ -1164,7 +1172,8 @@ class _Level:
     def _is_small(self, item: _Item) -> bool:
         if item.node is None:
             return item.dummy
-        return self.run.g.node(item.node).category in SMALL
+        circle = self.run._shape(item.node) is Shape.CIRCLE
+        return circle or self.run.g.node(item.node).category in SMALL
 
     def _pairs(self) -> list[tuple[int, str, str]]:
         """Every link routed at this level: internal edges and port connections."""

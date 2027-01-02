@@ -22,7 +22,7 @@ from tensorgami.style.validation import (
     GraphicContrastRule,
     TextContrastRule,
 )
-from tensorgami.vocabulary import EdgeKind, OpCategory
+from tensorgami.vocabulary import EdgeKind, OpCategory, known_categories
 
 DEFAULT_TOML = (Path(__file__).parents[1] / "src/tensorgami/style/themes/default.toml").read_text(
     encoding="utf-8"
@@ -34,7 +34,7 @@ DEFAULT_TOML = (Path(__file__).parents[1] / "src/tensorgami/style/themes/default
 
 def test_default_is_shipped_and_complete(theme):
     assert "default" in available_themes()
-    assert set(theme.nodes) == set(OpCategory)
+    assert set(theme.nodes) == set(known_categories())
     assert set(theme.edges) == set(EdgeKind)
     assert set(theme.fonts) == set(TextRole)
 

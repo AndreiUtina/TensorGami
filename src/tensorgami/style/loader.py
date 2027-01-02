@@ -199,9 +199,10 @@ class _ThemeParser:
         for key, value in table.items():
             try:
                 member = enum_type(key)
-            except ValueError:
+            except ValueError as exc:
                 valid = ", ".join(m.value for m in enum_type)
-                raise ThemeError(f"{path}.{key}: unknown key (expected one of: {valid})") from None
+                known = str(exc) if enum_type is OpCategory else f"expected one of: {valid}"
+                raise ThemeError(f"{path}.{key}: unknown key ({known})") from None
             if not isinstance(value, Mapping):
                 raise ThemeError(f"{path}.{key}: expected a table")
             out[member] = build(value, f"{path}.{key}")

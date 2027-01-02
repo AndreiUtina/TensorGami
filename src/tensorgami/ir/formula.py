@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from enum import IntEnum
 from typing import TypeAlias
 
-from tensorgami.ir.model import Node, ParamValue
+from tensorgami.ir.model import IDLE, Node, ParamValue
 
 Formula: TypeAlias = ParamValue
 
@@ -27,6 +27,12 @@ FORMULA = "formula"
 #: ``params`` key of an operation, some of whose operands no edge brings and its settings do not
 #: tell: all of them, in order. None is one that an edge brings; the others are formulas.
 OPERANDS = "operands"
+#: ``params`` key of an operation in a loop that takes one tensor several times, as ``x + x`` does,
+#: though that comes by two wires: from the start of the loop, and from the pass before.
+AGAIN = "again"
+#: ``params`` key of an operation in a loop: how many wires bring each of its operands, if their
+#: order does not tell. One that goes on from pass to pass has an arrow back, and may have a start.
+WIRES = "wires"
 
 INPUT = "input"  # ("input", k): the tensor that comes in k-th
 PART = "part"  # ("part", k, i): the i-th part of it, after a split
@@ -44,17 +50,31 @@ def _names(text: str) -> frozenset[str]:
 
 
 #: These put tensors together
-JOINED = _names("cat concat concatenate stack hstack vstack dstack")
+JOINED = _names("cat concat concatenate stack hstack vstack dstack column_stack")
+#: These write into the first of their tensors what the last one brings, where the others say
+WRITES = _names("""setitem index_put index_copy index_add index_reduce index_fill put scatter
+                   scatter_add scatter_reduce masked_scatter""")
+#: and these add it to what is there (the last one can do more)
+ADDS = _names("index_add scatter_add scatter_reduce")
+#: These give the same whichever of their tensors comes first
+COMMUTES = _names("add mul maximum minimum max min eq ne")
 #: These make one number of many
-REDUCTIONS = _names("sum mean std var prod max min amax amin norm logsumexp median all any")
+REDUCTIONS = _names("""sum mean std var prod max min amax amin norm logsumexp median all any nansum
+                       nanmean count_nonzero""")
 #: These take one tensor, and are written ``name(x)``
 FUNCTIONS = REDUCTIONS | _names(
-    """exp log log1p expm1 sin cos tan tanh sigmoid erf sign round floor ceil trunc cumsum cumprod
-    argmax argmin relu relu6 leaky_relu elu selu celu gelu silu mish softplus softmax log_softmax
-    logsigmoid softsign hardtanh hardswish hardsigmoid glu"""
+    """exp log log1p expm1 log2 log10 sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh
+    sinc sigmoid logit erf erfc erfinv lgamma digamma sign round floor ceil trunc frac cumsum
+    cumprod logcumsumexp argmax argmin argsort angle conj relu relu6 leaky_relu elu selu celu gelu
+    silu mish softplus softmax log_softmax softmin logsigmoid softsign softshrink hardshrink
+    tanhshrink hardtanh hardswish hardsigmoid glu inv pinv det logdet trace diag isnan isinf
+    isfinite"""
 )
+#: Each number that these give depends on many of the tensor, not just on the one in its place
+MIXING = REDUCTIONS | _names("""cumsum cumprod logcumsumexp argmax argmin argsort inv pinv det
+                                logdet trace diag""")
 #: Of one tensor as well. ``long`` cuts off what comes after the point, and ``bool`` asks if it is 0
-_OTHERS = _names("neg abs sqrt rsqrt square reciprocal logical_not long bool")
+_OTHERS = _names("neg abs sqrt rsqrt square reciprocal exp2 logical_not long bool")
 _CLAMPS = _names("clamp clip clamp_min clamp_max")
 RELATIONS = {"eq": "=", "ne": "≠", "gt": ">", "ge": "≥", "lt": "<", "le": "≤"}
 _LOGIC = {"logical_and": "and", "logical_or": "or", "logical_xor": "xor"}
@@ -71,7 +91,9 @@ _BINARY = {op: op for op in ("add", "sub", "mul", "div", "pow", *RELATIONS)} | {
     **_LOGIC,
 }
 _DIVIDED = {"floor_divide": "div", "rfloor_divide": "rdiv"}  # and rounded down
-_KNOWN = JOINED | FUNCTIONS | _OTHERS | _CLAMPS | _BINARY.keys() | _DIVIDED.keys()
+#: These take three: x + y·z, x + y / z, and x + z·(y − x)
+TERNARY = _names("addcmul addcdiv lerp")
+_KNOWN = JOINED | FUNCTIONS | _OTHERS | _CLAMPS | _BINARY.keys() | _DIVIDED.keys() | TERNARY
 #: Activations that are modules: they have no settings that change more than a detail
 _MODULES = {
     "ReLU": "relu",
@@ -83,7 +105,8 @@ _MODULES = {
     "Softplus": "softplus",
     "Tanh": "tanh",
 }
-_SETTINGS = _names("args weights buffers inplace alpha rounding_mode folded") | {OPERANDS, FORMULA}
+_SETTINGS = _names("args weights buffers inplace alpha rounding_mode folded")
+_SETTINGS |= {OPERANDS, AGAIN, WIRES, FORMULA, IDLE}
 
 
 # --------------------------------------------------------------------------- from an operation
@@ -115,10 +138,13 @@ def operands(node: Node) -> tuple[Formula | None, ...] | None:
     weights = tuple((WEIGHT, weight) if weight else (CONSTANT, "") for weight in named)
     if name in _BINARY or name in _DIVIDED:
         numbers = node.params.get("args", ())
-        if not (node.params.keys() <= _SETTINGS and all(map(_is_value, numbers))):
+        if not (node.params.keys() <= _SETTINGS and all(map(is_value, numbers))):
             return None
         others = (*weights, *numbers)  # with both there is no tensor, and ``1 − w`` is ``rsub``
         return (*(None,) * (2 - len(others)), *others) if len(others) <= 2 else None
+    if name in TERNARY:
+        last = node.params.get("weight", *node.params.get("args", ()) or (None,))
+        return None if weights else (None, None, last)
     return weights or (None,)
 
 
@@ -131,6 +157,8 @@ def formula_of(node: Node, inputs: Sequence[Formula]) -> Formula | None:
     terms = [next(brought) if value is None else value for value in taken]
     if name in JOINED:
         return ("cat", *terms) if len(terms) > 1 else None
+    if name in TERNARY:
+        return _of_three(node, name, *terms)
     if len(terms) == 1 and name not in _DIVIDED:
         return _of_one(node, name, terms[0])
     return _of_two(node, name, *terms) if len(terms) == 2 else None
@@ -140,8 +168,8 @@ def _of_one(node: Node, name: str, a: Formula) -> Formula | None:
     if name in _CLAMPS:
         return _clamped(node, name, a)
     if name == "norm":
-        order = node.params.get("p", next(iter(node.params.get("args", ())), 2))
-        return ("norm", a) if order in (2, "fro") or not _is_value(order) else ("norm", a, order)
+        order = node.params.get("p", node.params.get("ord", 2))
+        return ("norm", a) if order in (2, "fro") or not is_value(order) else ("norm", a, order)
     simple: dict[str, Formula] = {
         "amax": ("max", a),
         "amin": ("min", a),
@@ -151,6 +179,7 @@ def _of_one(node: Node, name: str, a: Formula) -> Formula | None:
         "rsqrt": ("div", 1, ("sqrt", a)),
         "square": ("pow", a, 2),
         "reciprocal": ("div", 1, a),
+        "exp2": ("pow", 2, a),
         "logical_not": ("not", a),
         "long": ("trunc", a),
         "bool": ("ne", a, 0),
@@ -187,10 +216,18 @@ def _of_two(node: Node, name: str, a: Formula, b: Formula) -> Formula | None:
     return (rounded, found) if rounded else found
 
 
+def _of_three(node: Node, name: str, a: Formula, b: Formula, c: Formula) -> Formula:
+    if name == "lerp":
+        return "add", a, ("mul", c, ("sub", b, a))
+    added: Formula = ("mul" if name == "addcmul" else "div", b, c)
+    times = node.params.get("value", 1)
+    return "add", a, added if times == 1 else ("mul", times, added)
+
+
 # --------------------------------------------------------------------------- formulas as they are
 
 
-def _is_value(f: Formula) -> bool:
+def is_value(f: Formula) -> bool:
     """A number, or a constant that stands for one."""
     number = isinstance(f, (int, float)) and not isinstance(f, bool)
     return number or (isinstance(f, tuple) and f[:1] == (CONSTANT,))
@@ -268,7 +305,7 @@ def common(formulas: Sequence[Formula]) -> Formula | None:
     first = formulas[0]
     if all(f == first for f in formulas):
         return first
-    if all(map(_is_value, formulas)):
+    if all(map(is_value, formulas)):
         return CONSTANT, ""
     if not all(isinstance(f, tuple) and f and f[0] == first[0] for f in formulas):
         return None
@@ -308,6 +345,11 @@ def shared(copies: Sequence[Node]) -> dict[str, ParamValue]:
             continue
         twins = list(zip(*rows, strict=True))
         same = [common_name(twin) if key in names else common(twin) for twin in twins]
+        if key == OPERANDS:  # what no edge brings is a constant, however it is made
+            same = [
+                (CONSTANT, "") if x is None and None not in twin else x
+                for x, twin in zip(same, twins, strict=True)
+            ]
         if all(x is not None or {*twin} == {None} for x, twin in zip(same, twins, strict=True)):
             found[key] = same[0] if one else tuple(same)
     return found
@@ -457,7 +499,7 @@ def _terms(f: Formula, minus: bool = False) -> list[tuple[bool, Formula]]:
     if _operation(f) and f[0] in ("neg", "mul", "div"):
         negative, above, below = _factors(f)
         return [(minus != negative, _product(False, above, below))]
-    if _is_value(f) and not isinstance(f, tuple) and f < 0:
+    if is_value(f) and not isinstance(f, tuple) and f < 0:
         return [(not minus, -f)]
     return [(minus, f)]
 
@@ -488,7 +530,7 @@ def _factors(f: Formula) -> tuple[bool, list[Formula], list[Formula]]:
         if f[0] == "div":
             more, under = under, more
         return minus != other, above + more, below + under
-    if _is_value(f) and not isinstance(f, tuple) and f < 0:
+    if is_value(f) and not isinstance(f, tuple) and f < 0:
         return True, [-f], []
     return False, [f], []
 

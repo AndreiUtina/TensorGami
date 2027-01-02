@@ -50,6 +50,26 @@ DECIMAL: tuple[Step, ...] = (
     ("x", "mxi", lambda net, m, x, i: torch.where(m, x, (i + 1).float())),
     ("x", "ix", lambda net, i, x: torch.zeros(3, 4).scatter(1, i.abs() % 4, x)),
     ("x", "xix", lambda net, x, i, y: x.scatter_add(1, i.abs() % 4, y)),
+    # they are written into another one, or added up there,
+    ("x", "xix", lambda net, x, i, y: _with(x, i[0].abs() % 3, y[:1])),
+    ("x", "xmx", lambda net, x, m, y: _with(x, m, y[m])),
+    ("x", "xm", lambda net, x, m: _with(x, m, 0)),
+    ("x", "xx", lambda net, x, y: _with(x, (slice(None), 0), y[:, 1])),
+    ("x", "x", lambda net, x: _with(x, (slice(None), 1), net.table[0])),
+    ("x", "ix", lambda net, i, x: torch.zeros(3, 4).index_add(0, i[:, 0].abs() % 3, x)),
+    ("x", "xix", lambda net, x, i, y: x.index_add(0, i[:, 0].abs() % 3, y)),
+    ("x", "ix", lambda net, i, x: _largest(i.abs() % 4, x)),
+    ("x", "i", lambda net, i: torch.bincount(i[0].abs() % 4, minlength=4).expand(3, 4) / 2),
+    # or stand side by side there,
+    ("x", "xx", lambda net, x, y: _parts((0, 2, x[:, 2:]), (2, 4, y[:, 2:]))),
+    ("x", "xx", lambda net, x, y: _parts((1, 3, x[:, 1:3]), (3, 4, y[:, :1]))),
+    (
+        "x",
+        "xxx",
+        lambda net, x, y, z: _parts((0, 3, x[:, 1:]), (2, 4, y[:, 1:3]), (0, 1, z[:, :1])),
+    ),
+    ("x", "x", lambda net, x: _parts((0, 1, x[:, 3:]), (1, 4, net.experts[0, :3, 1:]))),
+    ("x", "x", lambda net, x: _parts((1, 4, x[:, :3]))),
     # or those of a table,
     ("x", "i", lambda net, i: net.table[i.abs() % 9]),
     ("x", "i", lambda net, i: net.steps_taken[i.abs() % 9 + 1]),
@@ -71,11 +91,38 @@ DECIMAL: tuple[Step, ...] = (
     ("x", "i", lambda net, i: i / 4),
     ("x", "x", lambda net, x: x.long().float()),
     ("x", "x", lambda net, x: net.layer(x) * 0.5),
+    ("x", "xx", lambda net, x, y: _correlated(x, y)),
+    ("x", "x", lambda net, x: x.mean(0, keepdim=True).expand(3, 4)),
+    ("x", "x", lambda net, x: x.amax(1, keepdim=True) + torch.cat((x.mean(0), x.amax(0)))[2:6]),
 )
 
 
 def _attention(x: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
     return F.scaled_dot_product_attention(x, x, x, mask)
+
+
+def _with(x: torch.Tensor, where, new: torch.Tensor | int) -> torch.Tensor:
+    """``x`` with something else at some places."""
+    x = x.clone()
+    x[where] = new
+    return x
+
+
+def _parts(*parts: tuple[int, int, torch.Tensor]) -> torch.Tensor:
+    """Zeros, with a tensor from column a to column b, for each part (a, b, tensor)."""
+    made = torch.zeros(3, 4)
+    for start, end, part in parts:
+        made[:, start:end] = part
+    return made
+
+
+def _correlated(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
+    x, y = (torch.fft.rfft(z.contiguous()) for z in (x, y))  # MKL needs its own copy of each
+    return torch.fft.irfft(x * y.conj(), n=4)
+
+
+def _largest(where: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+    return torch.zeros(3, 4).scatter_reduce(1, where, x, "amax", include_self=False)
 
 
 class _Own(nn.Module):

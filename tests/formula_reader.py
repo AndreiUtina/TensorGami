@@ -5,6 +5,7 @@ formulas (style baseline §5), which shares no code with what writes them.
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -43,17 +44,32 @@ _RELATIONS = {
 }
 
 
+class Unreadable(Exception):
+    """A box does not say what it computes, but for instance how many operations it stands for."""
+
+
+def _of_all(f) -> Any:
+    """Of a tensor: a constant does not say how many numbers it stands for."""
+
+    def along(x):
+        if not isinstance(x, torch.Tensor):
+            raise Unreadable("a function of a constant")
+        return f(x)
+
+    return along
+
+
 def _over_all(reduce) -> Any:
     """Along the last axis, which stays with size 1."""
-    return lambda x: reduce(x, dim=-1, keepdim=True)
+    return _of_all(lambda x: reduce(x, dim=-1, keepdim=True))
 
 
 def _largest(x, *others):
-    return torch.amax(x, -1, keepdim=True) if not others else torch.maximum(x, _tensor(*others))
+    return torch.maximum(*map(_tensor, (x, *others))) if others else _over_all(torch.amax)(x)
 
 
 def _smallest(x, *others):
-    return torch.amin(x, -1, keepdim=True) if not others else torch.minimum(x, _tensor(*others))
+    return torch.minimum(*map(_tensor, (x, *others))) if others else _over_all(torch.amin)(x)
 
 
 def _tensor(x) -> torch.Tensor:
@@ -69,19 +85,17 @@ _FUNCTIONS = {
     "min": _smallest,
     "norm": _over_all(torch.linalg.vector_norm),
     "logsumexp": _over_all(torch.logsumexp),
-    "clamp": lambda x, low, high: torch.clamp(x, low, high),
-    "softmax": lambda x: torch.softmax(x, -1),
-    "gelu": F.gelu,
-    "silu": F.silu,
-    "elu": F.elu,
-    "softplus": F.softplus,
+    "softmax": _of_all(lambda x: torch.softmax(x, -1)),
 }
 
 
 def function(name: str) -> Any:
     """The function that a figure calls ``ReLU``, ``tanh``, ``mean``…"""
     name = name.lower()
-    return _FUNCTIONS.get(name) or getattr(torch, name)
+    if name in _FUNCTIONS:
+        return _FUNCTIONS[name]
+    f = getattr(F if name in ("gelu", "silu", "elu", "softplus") else torch, name)
+    return lambda x, *others: f(_tensor(x), *others)
 
 
 class _Reader:
@@ -233,17 +247,13 @@ def named(given: Sequence[Any]) -> dict[str, Any]:
     return names | halves
 
 
-class Unreadable(Exception):
-    """A box says only how many operations it stands for."""
-
-
 _SYMBOLS = {
     "+": lambda *xs: sum(xs[1:], xs[0]),
-    "×": lambda x, y: x * y,
+    "×": lambda *xs: functools.reduce(torch.mul, xs),
     "−": lambda x, y: x - y,
     "÷": lambda x, y: x / y,
-    "max": torch.maximum,
-    "min": torch.minimum,
+    "max": lambda *xs: functools.reduce(torch.maximum, xs),
+    "min": lambda *xs: functools.reduce(torch.minimum, xs),
 }
 
 
@@ -262,25 +272,36 @@ def compute(shown: Graph, net: torch.nn.Module, inputs: Sequence[torch.Tensor]) 
         elif n.op in ("chunk", "split"):
             values |= {(n.id, k): half for k, half in enumerate(came[0].chunk(2, -1))}
         else:
-            values[n.id, 0] = _box(shown, n, net, came, weights, values)
+            wires = [values[e.source, e.source_port] for e in shown.in_edges(n.id)]
+            layer = net.get_submodule(n.module) if n.module else None
+            values[n.id, 0] = run(n, came, wires, layer, weights)
     return outputs
 
 
-def _box(shown: Graph, n: Node, net: torch.nn.Module, came: list, weights: dict, values: dict):
+def run(n: Node, came: list, wires: list, layer: torch.nn.Module | None, weights: Mapping) -> Any:
+    """What a box makes of the tensors that come in: ``came``, from the oldest to the newest, or
+    ``wires``, in their order, as layers and ``‖`` do not say which is which. ``layer``: the one
+    that the box stands for. (Only the size at its wire says how large ``sum(x) + 0`` is.)"""
     text = Labeler().describe(n)
-    label, steps = text.label, parts(text.detail)
-    if re.fullmatch(r"\d+ operations", label):
-        raise Unreadable(label)
+    label = text.label
+    how_often = r"×\d+( steps)?|all( \d+)? steps"
+    steps = [step for step in parts(text.detail) if not re.fullmatch(how_often, step)]
+    _check_readable(label, text.detail, came, layer is not None, weights)
     names = named(came)
-    if n.module:  # a layer: its second line begins with its size
-        found, steps = net.get_submodule(n.module)(*came), steps[1:]
-    elif not came:
-        found = value(label, **weights)
-    elif n.category is OpCategory.MERGE:
-        if steps and (re.search(r"\by", steps[0]) or len(came) == 1):  # a note
+    joined = steps[0] if steps and label == "‖" else label
+    if re.search(r"(?<!\S)[\d.]+ ‖|‖ [\d.]+(?!\S)", joined):
+        found, steps = _beside(joined, n.output_shapes[0], names), steps[label == "‖" :]
+    elif layer:  # its second line begins with its size
+        found, steps = layer(*wires), steps[1:]
+    elif n.category is OpCategory.MERGE and came and not re.search(r"\b[xyz]", label):
+        if len(came) == 1:  # with a tensor of the model: "÷ scale", or "+" and a note
+            bare = label in {*_SYMBOLS, "‖"}
+            assert steps or not bare, f"{label} of one tensor"
+            found = after_step(steps.pop(0) if bare else label, came[0], weights)
+        elif steps and re.search(r"\b[yz]", steps[0]):  # a note
             found = value(steps.pop(0), **names, **weights)
         elif label == "‖":  # no figure tells what comes first
-            found = torch.cat([values[e.source, e.source_port] for e in shown.in_edges(n.id)], -1)
+            found = torch.cat(wires, -1)
         else:
             found = _SYMBOLS[label](*came)
     elif len(came) == 1:
@@ -289,4 +310,28 @@ def _box(shown: Graph, n: Node, net: torch.nn.Module, came: list, weights: dict,
         found = value(label, **names, **weights)
     for step in steps:
         found = after_step(step, found, weights)
-    return found
+    found, size = _tensor(found), n.output_shapes[0]
+    return found.expand(size) if re.search(r"[+−] 0(?![.\d])", label) else found
+
+
+def _beside(text: str, size: Sequence[int], names: Mapping[str, Any]) -> torch.Tensor:
+    """``0 ‖ x``. Only the size at the wire behind it says how many zeros there are."""
+    terms = [value(term, **names) for term in text.split(" ‖ ")]
+    wide = size[-1] - sum(x.shape[-1] for x in terms if isinstance(x, torch.Tensor))
+    if wide <= 0 or sum(not isinstance(x, torch.Tensor) for x in terms) > 1:
+        raise Unreadable("how large is a constant?")
+    fills = (torch.full((*size[:-1], wide), x) if isinstance(x, float) else x for x in terms)
+    return torch.cat([*fills], -1)
+
+
+def _check_readable(label: str, detail: str, came: list, is_layer: bool, weights: Mapping) -> None:
+    """Some constants have no number in a figure, and none says how large a zero is."""
+    said = f"{label} {detail}"
+    if re.search(r"\d+ operations", said):
+        raise Unreadable(label)
+    if re.search(r"(?<![A-Za-z])c(?![A-Za-z(])", said):
+        raise Unreadable("a constant")
+    if re.search(r"([a-z]{3}\(|/ )0(?![.\d])", said):
+        raise Unreadable("a function of zeros")
+    if not came and (is_layer or (re.fullmatch(r"[A-Za-z_, ]+", label) and label not in weights)):
+        raise Unreadable("a function of a constant")

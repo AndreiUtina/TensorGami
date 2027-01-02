@@ -128,6 +128,12 @@
       <polyline points="416.5,150.5 420,150.5" fill="none" stroke="#141414" stroke-width="0.75" stroke-linejoin="round"/>
       <polyline points="424,140 424,156" fill="none" stroke="#141414" stroke-width="0.8" stroke-linejoin="round"/>
     </g>
+    <g class="tg-node tg-fourier" data-id="legend:17:fourier">
+      <rect x="414" y="164" width="30" height="16" rx="1.5" fill="#ffffff" stroke="#141414" stroke-width="1" stroke-linejoin="round"/>
+      <polyline points="416.5,169.9 416.72,169.76 417.81,169.4 418.91,169.76 420,170.62 421.09,171.49 422.19,171.85 423,171.65" fill="none" stroke="#141414" stroke-width="0.75" stroke-linejoin="round"/>
+      <polyline points="416.5,174.28 416.72,174.13 417.81,173.78 418.91,174.13 420,175 421.09,175.87 422.19,176.22 423,176.02" fill="none" stroke="#141414" stroke-width="0.75" stroke-linejoin="round"/>
+      <polyline points="424,164 424,180" fill="none" stroke="#141414" stroke-width="0.8" stroke-linejoin="round"/>
+    </g>
     <g class="tg-node tg-conv" data-id="op">
       <rect x="28" y="270" width="124" height="48" rx="1.5" fill="#ffffff" stroke="#141414" stroke-width="1" stroke-linejoin="round"/>
       <polyline points="30.5,276.38 34.38,272.5" fill="none" stroke="#141414" stroke-width="0.75" stroke-linejoin="round"/>
@@ -293,6 +299,7 @@
     <text x="452" y="103.5" font-family="'Helvetica Neue', 'Helvetica', 'Arial', 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10" fill="#111111">Embedding</text>
     <text x="452" y="127.5" font-family="'Helvetica Neue', 'Helvetica', 'Arial', 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10" fill="#111111">Sampling / noise</text>
     <text x="452" y="151.5" font-family="'Helvetica Neue', 'Helvetica', 'Arial', 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10" fill="#111111">Loss / objective</text>
+    <text x="452" y="175.5" font-family="'Helvetica Neue', 'Helvetica', 'Arial', 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10" fill="#111111">Fourier transform</text>
     <text x="24" y="227.15" font-family="'Helvetica Neue', 'Helvetica', 'Arial', 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="9" font-weight="700" fill="#2a2a2a">SHAPES — OUTLINE ENCODES THE KIND OF ELEMENT</text>
     <text x="90" y="369.5" font-family="'Helvetica Neue', 'Helvetica', 'Arial', 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10" font-style="italic" text-anchor="middle" fill="#3a3a3a">operation / layer</text>
     <text x="240" y="369.5" font-family="'Helvetica Neue', 'Helvetica', 'Arial', 'Liberation Sans', 'DejaVu Sans', sans-serif" font-size="10" font-style="italic" text-anchor="middle" fill="#3a3a3a">data (I/O, tensor)</text>

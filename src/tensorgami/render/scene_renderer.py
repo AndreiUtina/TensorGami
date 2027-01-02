@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import re
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -222,7 +223,8 @@ class SceneRenderer:
             if node.copies > 1:
                 paint_pile_badge(canvas, node, styled, self._measurer)
 
-        return Item(f"tg-node tg-{node.category}", node.id, look, paint)
+        category = re.sub(r"\W+", "-", node.category)  # "message passing": one class, not two
+        return Item(f"tg-node tg-{category}", node.id, look, paint)
 
     def _outline(self, canvas: Canvas, node: Node, grow: float, paint: Paint) -> None:
         """The node's own outline, grown by ``grow``: round for a merge circle, a stadium for

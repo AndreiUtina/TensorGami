@@ -9,5 +9,6 @@ works without any deep-learning framework installed::
 from __future__ import annotations
 
 from tensorgami.importers.base import ImporterError, ModelImporter, UnclassifiedOpWarning
+from tensorgami.importers.overrides import register_operation
 
-__all__ = ["ImporterError", "ModelImporter", "UnclassifiedOpWarning"]
+__all__ = ["ImporterError", "ModelImporter", "UnclassifiedOpWarning", "register_operation"]

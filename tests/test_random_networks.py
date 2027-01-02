@@ -9,7 +9,7 @@ from itertools import product
 
 import pytest
 from figure_checks import check_figure
-from fold_checks import check_loops
+from fold_checks import check_copies, check_loops
 from layout_checks import check_scene
 from random_networks import any_network, encoder_decoder, looping_network, recurrent_network
 
@@ -56,6 +56,7 @@ def test_random_loops_are_folded_true_to_the_network(first):
         graph, kind, n, boxes = looping_network(seed, regular=regular)
         try:
             check_loops(graph)
+            check_copies(graph)
             if regular and (n - 1) * boxes >= 10:
                 found = {(g.count, g.repeat) for g in simplify(graph).groups}
                 assert (n, kind) in found, f"no {kind} ×{n}"

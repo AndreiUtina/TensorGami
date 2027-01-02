@@ -6,12 +6,23 @@ import dataclasses
 from collections import defaultdict
 from collections.abc import Container, Iterable, Mapping
 
-from tensorgami.ir import CAPTION, Edge, Graph, Node, NumberType, ParamValue
+from tensorgami.ir import (
+    CAPTION,
+    IDLE,
+    KEPT,
+    Edge,
+    Graph,
+    Node,
+    NumberType,
+    ParamValue,
+)
 from tensorgami.ir.formula import (
+    AGAIN,
     CONSTANT,
     FORMULA,
     JOINED,
     OPERANDS,
+    WRITES,
     Formula,
     X,
     formula_of,
@@ -22,12 +33,20 @@ from tensorgami.ir.formula import (
 )
 from tensorgami.transforms.base import (
     FROM_ZERO,
+    agreed,
+    by_operand,
+    frames_of,
+    from_before,
+    is_trained,
     numbers_in,
-    read_in,
+    passed,
     rebuild,
-    settings,
+    slots_of,
+    still_states,
+    twins_in,
     ways,
 )
+from tensorgami.transforms.writes import index_of, taken
 from tensorgami.vocabulary import EdgeKind, OpCategory
 
 
@@ -38,11 +57,14 @@ def _names(text: str) -> frozenset[str]:
 #: They give back the numbers of a tensor in their order: in another shape, type or place
 UNCHANGED = _names("""view view_as reshape reshape_as contiguous unsqueeze squeeze atleast_1d
                       atleast_2d atleast_3d expand expand_as broadcast_to broadcast_tensors to type
-                      type_as float double half bfloat16 int long short bool cpu cuda pin_memory
-                      clone detach data requires_grad positive resolve_conj resolve_neg Identity""")
+                      type_as float double half bfloat16 int long short char byte bool cfloat
+                      cdouble chalf cpu cuda pin_memory clone detach data alias requires_grad
+                      positive resolve_conj resolve_neg to_sparse to_sparse_coo to_sparse_csr
+                      to_sparse_csc to_sparse_bsr to_sparse_bsc to_dense to_mkldnn coalesce
+                      Identity""")
 #: Pure data-layout operations: the tensor's values are unchanged, only its arrangement.
 LAYOUT_OPS = UNCHANGED | _names("""permute transpose t T mT H mH movedim swapaxes swapdims getitem
-                                   masked_select""")
+                                   masked_select view_as_complex view_as_real""")
 WHOLE = frozenset({NumberType.INT, NumberType.BOOL})
 #: What a conversion does that cannot keep every number: 0.7 becomes 0, or 2 becomes true
 CONVERSIONS = {NumberType.BOOL: "bool", NumberType.INT: "long", NumberType.FLOAT: "real"}
@@ -60,38 +82,17 @@ SCALAR_ARITHMETIC = _names("""mul div add sub neg pow true_divide floor_divide r
 
 #: Sources that only create placeholder values (zero initial states, outside constants).
 CONSTANT_OPS = _names("""zeros ones full empty zeros_like ones_like full_like empty_like
-                         new_zeros new_ones new_full new_empty new_tensor tensor as_tensor arange
-                         linspace eye constant""")
-ZEROS = _names("zeros zeros_like new_zeros")
+                         new_zeros new_ones new_full new_empty new_tensor tensor as_tensor asarray
+                         from_numpy frombuffer scalar_tensor arange range linspace logspace eye
+                         tril_indices triu_indices fftfreq rfftfreq hann_window hamming_window
+                         blackman_window bartlett_window kaiser_window constant""")
+#: Nobody asks what is in an empty tensor
+ZEROS = _names("""zeros zeros_like new_zeros empty empty_like new_empty empty_strided
+                  empty_permuted new_empty_strided""")
 ONES = _names("ones ones_like new_ones")
 FILLED = _names("tensor as_tensor new_tensor full full_like new_full")  # with a number, if one
 SHAPED = _names("""zeros_like ones_like full_like empty_like new_zeros new_ones new_full
                    new_empty""")  # like another tensor, but only in shape and type
-
-
-#: In a step of ``Edge.through``: it works on a weight, such as ``weight[i]``
-WEIGHTS = "weights"
-
-
-def _step(node: Node) -> tuple:
-    """An operation that is no box of its own any more, as the wire remembers it."""
-    own = (WEIGHTS,) if is_trained(node) else ()
-    op = node.op.rstrip("_")
-    if op in ("to", "type", "type_as") and node.type_of(0) is NumberType.FLOAT:
-        return ("float",)
-    return op, *settings(node), *own
-
-
-def passed(before: Edge, after: Edge, node: Node | None = None) -> Edge:
-    """The wire past an operation that gets no box: from where ``before`` comes to where ``after``
-    leads. It remembers the ``node``, unless that one does nothing."""
-    own = (_step(node),) if node else ()
-    return dataclasses.replace(
-        read_in(before, [(*way, *own, *on) for on in ways(after) for way in ways(before)]),
-        target=after.target,
-        target_port=after.target_port,
-        kind=after.kind if after.kind is EdgeKind.STATE else before.kind,
-    )
 
 
 def _single_data_input(graph: Graph, node: Node):
@@ -99,17 +100,11 @@ def _single_data_input(graph: Graph, node: Node):
     return edges[0] if len(edges) == 1 and edges[0].kind is EdgeKind.DATA else None
 
 
-def _index(node: Node) -> tuple[ParamValue, ...]:
-    """What a ``getitem`` takes along each axis, as in the code: ``(":", "4:", None)``."""
-    given = node.params.get("args", ((),))[0]
-    return given if isinstance(given, tuple) else (given,)
-
-
 def _takes_part(graph: Graph, node: Node) -> bool:
     """Is it more than another shape, such as ``x[:, None]``?"""
     first, *others = graph.in_edges(node.id)
     same = numbers_in(graph.node(first.source), first.source_port) == numbers_in(node)
-    return bool(others) or not same or not {None, ":", "..."}.issuperset(_index(node))
+    return bool(others) or not same or not {None, ":", "..."}.issuperset(index_of(node))
 
 
 def _is_crop(graph: Graph, edge: Edge, node: Node) -> bool:
@@ -124,7 +119,7 @@ def _is_crop(graph: Graph, edge: Edge, node: Node) -> bool:
         and before[:2] == after[:2]
         and before != after
         and all(b <= a for a, b in zip(before[2:], after[2:], strict=True))
-        and all(part == "..." or str(part).count(":") == 1 for part in _index(node))
+        and all(part == "..." or str(part).count(":") == 1 for part in index_of(node))
     )
 
 
@@ -139,11 +134,6 @@ def is_module(node: Node) -> bool:
     return bool(node.module) or (node.op[:1].isupper() and node.category is not OpCategory.RESHAPE)
 
 
-def is_trained(node: Node) -> bool:
-    """Does it read weights, and not just buffers?"""
-    return len(node.params.get("weights", ())) > len(node.params.get("buffers", ()))
-
-
 def _is_fixed(node: Node) -> bool:
     """Does it depend on nothing but the constants that it takes? A buffer of whole numbers is one
     itself: ``position_ids``."""
@@ -155,74 +145,44 @@ def constants(graph: Graph, but: Container[str] = ()) -> set[str]:
     """What is made of constants alone, such as ``arange(4).flip(0)``, without weights."""
     found: set[str] = set()
     for n in graph.nodes:
-        if n.id not in but and computes(n) and _is_fixed(n):
+        if n.id not in but and KEPT not in n.params and computes(n) and _is_fixed(n):
             if all(e.source in found for e in graph.in_edges(n.id)):
                 found.add(n.id)
     return found
-
-
-class JoinIndexedSums:
-    """``out[rows] += x`` is three operations to PyTorch: take the rows, add, put them back. Make
-    it one: ``index_add``."""
-
-    name = "join-indexed-sums"
-
-    def apply(self, graph: Graph) -> Graph:
-        added: dict[str, Edge] = {}  # each such write → what it adds
-        gone: set[str] = set()
-        for n in graph.nodes:
-            if n.op != "setitem" or len(graph.in_edges(n.id)) < 2:
-                continue
-            *place, new = graph.in_edges(n.id)
-            total = graph.node(new.source)
-            for taken in graph.in_edges(total.id) if total.op.rstrip("_") == "add" else ():
-                rows = graph.node(taken.source)
-                one_use = all(len(graph.out_edges(x.id)) == 1 for x in (total, rows))
-                if one_use and self._takes(graph, rows, n, place):
-                    others = [e for e in graph.in_edges(total.id) if e is not taken]
-                    if len(others) == 1:
-                        added[n.id] = dataclasses.replace(others[0], target=n.id)
-                        gone |= {total.id, rows.id}
-                        break
-        if not added:
-            return graph
-        edges = [
-            added[e.target] if e.target in added and e.source in gone else e
-            for e in graph.edges
-            if e.target not in gone
-        ]
-        nodes = [
-            dataclasses.replace(n, op="index_add") if n.id in added else n
-            for n in graph.nodes
-            if n.id not in gone
-        ]
-        return rebuild(graph, nodes=nodes, edges=edges)
-
-    @staticmethod
-    def _takes(graph: Graph, rows: Node, write: Node, place: list[Edge]) -> bool:
-        """Does an operation take just the rows that ``write`` puts back?"""
-        return (
-            rows.op in ("getitem", "masked_select")
-            and [(e.source, e.source_port) for e in graph.in_edges(rows.id)]
-            == [(e.source, e.source_port) for e in place]
-            and (rows.params.get("recovered") or settings(rows) == settings(write))
-        )
 
 
 def _pads_with_zeros(node: Node) -> bool:
     """What most layers can do on their own."""
     if node.op != "pad" or node.module:
         return False
-    names = ("pad", "mode", "value")
-    given = dict(zip(names, node.params.get("args", ()), strict=False)) | node.params
-    zeros = given.get("mode", "constant") == "constant" and not given.get("value")
-    widths = given.get("pad")
+    zeros = node.params.get("mode", "constant") == "constant" and not node.params.get("value")
+    widths = node.params.get("pad")
     return zeros and isinstance(widths, tuple) and all(type(w) is int and w >= 0 for w in widths)
 
 
-def _joins_one(node: Node) -> bool:
-    """``cat([x])`` does nothing."""
-    return node.op in JOINED and not node.module and node.params.get(OPERANDS) == (None,)
+def _without_empty(graph: Graph) -> Graph:
+    """``cat([torch.empty(n, 0), x])``, the first of those that grow a tensor, is ``cat([x])``."""
+    nodes, gone = [], set()
+    for n in graph.nodes:
+        joins = n.op in JOINED and not n.module and KEPT not in n.params
+        edges = graph.in_edges(n.id) if joins else ()
+        empty = [e for e in edges if 0 in (e.shape or ())]
+        if 0 < len(empty) < len(edges):
+            gone |= {(n.id, e.target_port) for e in empty}
+            stays, noted = (e not in empty for e in edges), n.params.get(OPERANDS, ())
+            noted = tuple(v for v in noted if v is not None or next(stays, True))
+            n = dataclasses.replace(n, params={**n.params, OPERANDS: noted})
+        nodes.append(n)
+    if not gone:
+        return graph
+    left = [e for e in graph.edges if (e.target, e.target_port) not in gone]
+    return rebuild(graph, nodes=nodes, edges=left)
+
+
+def _joins_one(graph: Graph, node: Node) -> Edge | None:
+    """The tensor in ``cat([x])``, which does nothing."""
+    edges = graph.in_edges(node.id) if node.op in JOINED and not node.module else ()
+    return edges[0] if len(edges) == len(node.params.get(OPERANDS, ())) == 1 else None
 
 
 def _looks_up(graph: Graph, node: Node) -> bool:
@@ -248,6 +208,8 @@ def _picked(graph: Graph, node: Node, fixed: set[str]) -> tuple[list[Edge], tupl
 
 def _conversion(graph: Graph, edge: Edge, node: Node) -> str:
     """What a change of type does to the numbers (:data:`CONVERSIONS`), if anything."""
+    if node.op.startswith("view_as_"):  # a complex number as two real ones
+        return ""
     before, after = graph.node(edge.source).type_of(edge.source_port), node.type_of(0)
     types = [*NumberType]
     return CONVERSIONS[after] if types.index(after) < types.index(before) else ""
@@ -270,6 +232,7 @@ class RemoveLayoutOps:
         self.ops = frozenset(ops)
 
     def apply(self, graph: Graph) -> Graph:
+        graph = _without_empty(graph)
         fixed = constants(graph)
         brought: dict[tuple[str, int], Edge] = {}  # the output of such an operation ← its input
         renamed: dict[str, Node] = {}
@@ -278,22 +241,25 @@ class RemoveLayoutOps:
 
         def past(e: Edge) -> Edge:
             before, n = brought.get((e.source, e.source_port)), graph.node(e.source)
-            return passed(before, e, None if _joins_one(n) else steps.get(n.id, n)) if before else e
+            step = None if n.op in JOINED else steps.get(n.id, n)
+            return passed(before, e, step) if before else e
 
         for n in graph.nodes:  # execution order: a chain resolves front to back
+            if KEPT in n.params:
+                continue
             if _looks_up(graph, n):
                 renamed[n.id] = dataclasses.replace(n, label=n.label or weight_name(n))
                 continue
-            known = n.op.rstrip("_") in self.ops
-            if not known and not _pads_with_zeros(n) and not _joins_one(n):
+            known, alone = n.op.rstrip("_") in self.ops, _joins_one(graph, n)
+            if not known and not _pads_with_zeros(n) and alone is None:
                 continue
-            edges, index = _picked(graph, n, fixed)
+            edges, index = _picked(graph, n, fixed) if alone is None else ([alone], ())
             if n.op in PICKS and edges and edges[0].source in fixed and _takes_part(graph, n):
                 continue  # a part of ``eye`` is not ``eye``
             if not edges and n.params.get("weights") and len(n.output_shapes) == 1:
                 label = n.label or weight_name(n)
                 renamed[n.id] = dataclasses.replace(n, category=OpCategory.TENSOR, label=label)
-            elif len(edges) != len(n.output_shapes) or any(e.kind is EdgeKind.STATE for e in edges):
+            elif len(edges) != len(n.output_shapes):
                 continue  # not one tensor in for each that comes out
             elif n.op == "getitem" and not index and _is_crop(graph, edges[0], n):
                 size = "×".join(str(d) for d in n.output_shapes[0][2:])
@@ -313,7 +279,7 @@ class RemoveLayoutOps:
             return graph
         gone = {node_id for node_id, _ in brought}
         nodes = [renamed.get(n.id, n) for n in graph.nodes if n.id not in gone]
-        edges = [past(e) for e in graph.edges if e.target not in gone]
+        edges = still_states(graph, (past(e) for e in graph.edges if e.target not in gone))
         return rebuild(graph, nodes=nodes, edges=edges)
 
 
@@ -328,7 +294,8 @@ class FoldIntoPrevious:
     Categories in ``across`` (activations, by default) may join a layer of another module: an
     activation that opens a module (pix2pix's ``LeakyReLU → Conv``) joins the layer before it,
     which then carries the activated tensor to every consumer, as the trace did; a ``Dropout``
-    opening a classifier stays in its module unless regularisation is in ``across``."""
+    opening a classifier stays in its module unless regularisation is in ``across``. But nothing
+    joins a box that is drawn for more passes of a loop: what follows the loop is done once."""
 
     name = "fold-into-previous"
 
@@ -352,7 +319,7 @@ class FoldIntoPrevious:
             return False
         if node.category in self.categories:
             return True
-        if not self.arithmetic or node.category is not OpCategory.OTHER:
+        if not self.arithmetic or node.category is not OpCategory.OTHER or KEPT in node.params:
             return False
         return node.op.rstrip("_") in SCALAR_ARITHMETIC or is_one_step(node.params.get(FORMULA))
 
@@ -372,12 +339,28 @@ class FoldIntoPrevious:
         return found
 
     def boxes(self, graph: Graph) -> dict[str, str]:
-        """Each operation that gets no box of its own → the box that names it."""
+        """Each operation that gets no box of its own → the box that names it. Copies agree on what
+        their boxes take in: if each block begins with its activation, the last layer in the last
+        block has none after it, or another one, and so none of them takes it in."""
+        apart, twins = self._in_a_formula(graph), twins_in(graph)
+        while True:
+            into = self._boxes(graph, apart)
+            takes: dict[str, list[str]] = defaultdict(list)
+            for node_id, box in into.items():
+                takes[box].append(node_id)
+            odd = {*into} - agreed({*into}, twins)
+            for same in twins:
+                if len({tuple(graph.node(n).op for n in takes.get(box, ())) for box in same}) > 1:
+                    odd.update(n for box in same for n in takes.get(box, ()))
+            if not odd:
+                return into
+            apart |= odd
+
+    def _boxes(self, graph: Graph, apart: Container[str]) -> dict[str, str]:
         consumers = {n.id: {e.target for e in graph.out_edges(n.id)} for n in graph.nodes}
-        in_a_formula = self._in_a_formula(graph)
         into: dict[str, str] = {}
         for n in graph.nodes:
-            if n.id in in_a_formula or not self._foldable(graph, n):
+            if n.id in apart or not self._foldable(graph, n):
                 continue
             source = _single_data_input(graph, n).source
             target = into.get(source, source)
@@ -387,6 +370,7 @@ class FoldIntoPrevious:
                 or CAPTION in t.params  # its second line has no room for more
                 or (not self.joined and is_arithmetic(n) and _begins_a_formula(t))
                 or (t.group != n.group and n.category not in self.across)
+                or frames_of(graph, t) != frames_of(graph, n)
                 or len(t.output_shapes) != 1
                 or consumers[target] != {n.id}
             ):
@@ -450,20 +434,29 @@ def constant(node: Node) -> Formula:
     value = node.params.get("fill_value", last)
     if op in FILLED and isinstance(value, (int, float)) and not isinstance(value, bool):
         return value
-    return CONSTANT, op if op in ("eye", "arange", "linspace") else ""
+    if op.endswith("_window"):
+        return CONSTANT, "window"
+    return CONSTANT, op if op in ("eye", "arange", "linspace", "fftfreq", "rfftfreq") else ""
 
 
 def with_constants(graph: Graph, node: Node, values: Mapping[str, Formula]) -> Node:
     """An operation with a note (:data:`OPERANDS`) of the constants that it reads (the id of their
     node → their value), so that these can go. An empty note: the trace does not say which is
     which."""
-    reads = [values.get(e.source) for e in graph.in_edges(node.id)]
+    edges = graph.in_edges(node.id)
+    reads = [values.get(e.source) for e in edges]
     if node.module or node.is_output or all(value is None for value in reads):
         return node
-    taken, noted = operands(node), ()
-    if taken is not None and taken.count(None) == len(reads):
-        brought = iter(reads)
-        noted = tuple(next(brought) if value is None else value for value in taken)
+    known, noted = operands(node), ()
+    if known is None and node.op.rstrip("_") in WRITES and (tensors := taken(graph, node)):
+        known = tuple(None if isinstance(tensor, Edge) else tensor for tensor in tensors)
+    if node.op == "where" and len(edges) == 3:
+        known = (None,) * 3
+    slots = (slots_of(graph, node, known.count(None)) if known else None) or []
+    last = [slot[-1] for slot in slots]  # where a loop goes on with its own tensor, that counts
+    if slots and not any(type(values.get(e.source)) is tuple and len(ways(e)) > 1 for e in last):
+        brought = iter([values.get(e.source) for e in last])
+        noted = tuple(next(brought) if value is None else value for value in known)
     return dataclasses.replace(node, params={**node.params, OPERANDS: noted})
 
 
@@ -486,12 +479,13 @@ class RemoveConstants:
             for n in graph.nodes
             if n.category is OpCategory.TENSOR
             and n.op in self.ops
+            and KEPT not in n.params
             and not graph.in_edges(n.id)
             and (n.op in SHAPED or not n.params.get("weights"))
         }
         values = {n: constant(graph.node(n)) for n in gone}
         nodes = [
-            self._first_sum(n)
+            self._first_sum(graph, n, gone)
             if self._adds_nothing(graph, n, gone)
             else with_constants(graph, n, values)
             for n in graph.nodes
@@ -505,25 +499,83 @@ class RemoveConstants:
     def _adds_nothing(graph: Graph, node: Node, gone: set[str]) -> bool:
         sources = [e.source for e in graph.in_edges(node.id)]
         others = [graph.node(s).op for s in sources if s in gone]
-        if node.op.rstrip("_") != "add" or len(sources) != len(others) + 1:
+        if node.op.rstrip("_") != "add" or len(sources) != len(others) + 1 or KEPT in node.params:
             return False
         zero = node.params.get("args") == (0,) if not others else others[0] in ZEROS
-        return zero and len(others) < 2
+        return zero and len(others) < 2 and node.params.get("alpha", 1) == 1
 
     @staticmethod
-    def _first_sum(node: Node) -> Node:
+    def _first_sum(graph: Graph, node: Node, gone: set[str]) -> Node:
+        reads = [0 if e.source in gone else None for e in graph.in_edges(node.id)]
         params = {k: v for k, v in node.params.items() if k != "args"}
-        params[FROM_ZERO] = True
+        params |= {FROM_ZERO: True, OPERANDS: tuple(reads) if len(reads) > 1 else (None, 0)}
         return dataclasses.replace(node, category=OpCategory.MERGE, params=params)
 
 
 class RemoveZeroSums:
     """Bypass the sums that add nothing (:data:`FROM_ZERO`), but for those in the first of several
-    copies: in the next one the same sum adds what the first made."""
+    copies: in the next one the same sum adds what the first made. When the copies are ``folded``,
+    what is still left goes, or says that it adds 0."""
 
     name = "remove-zero-sums"
 
+    def __init__(self, *, folded: bool = False) -> None:
+        self.folded = folded
+
     def apply(self, graph: Graph) -> Graph:
+        alone = {
+            n.id
+            for n in graph.nodes
+            if FROM_ZERO in n.params and by_operand(graph, graph.in_edges(n.id), 1)
+        }
+        if not self.folded:
+            alone -= self._needed(graph)
+        gone: set[str] = set()
+        for n in map(graph.node, alone):
+            edges, uses = graph.in_edges(n.id), graph.out_edges(n.id)
+            # it may hand on, for the next pass, what comes from the one before: two passes ago
+            waits = all(any(from_before(graph, e) for e in wires) for wires in (edges, uses))
+            # and without it, what comes out of a loop would seem to pass by
+            around = frames_of(graph, n)
+            enters = (around - frames_of(graph, graph.node(e.source)) for e in edges)
+            leaves = (around - frames_of(graph, graph.node(e.target)) for e in uses)
+            passes_by = not set().union(*enters).isdisjoint(set().union(*leaves))
+            if not (waits or passes_by or "folded" in n.params):
+                gone.add(n.id)
+
+        def past(e: Edge) -> list[Edge]:
+            if e.source not in gone:
+                return [e]
+            return [passed(one, e) for before in graph.in_edges(e.source) for one in past(before)]
+
+        while True:
+            edges = [one for e in graph.edges if e.target not in gone for one in past(e)]
+            wires: dict[str, list[tuple]] = defaultdict(list)
+            for e in edges:
+                wires[e.target].append((e.source, e.source_port, e.kind))
+            # in ``0 + h − h``, if a start and an arrow back bring h, they cannot do it twice
+            unclear = {box for box, read in wires.items() if 1 < len({*read}) < len(read)}
+            stays = gone & {e.source for e in graph.edges if e.target in unclear}
+            if not stays:
+                break
+            gone -= stays
+        # in ``(0 + h) · h``, h comes once, and a frame may be between: see :func:`takes_again`
+        again = {box for box, read in wires.items() if 1 == len({*read}) < len(read)}
+        nodes = [n for n in graph.nodes if n.id not in gone]
+        nodes = [_marked(n, AGAIN) if n.id in again and not n.module else n for n in nodes]
+        if self.folded:
+            nodes = [self._adds_zero(n) if n.id in alone else n for n in nodes]
+        elif not gone:
+            return graph
+        return rebuild(graph, nodes=nodes, edges=still_states(graph, edges))
+
+    @staticmethod
+    def _adds_zero(node: Node) -> Node:
+        params = {k: v for k, v in node.params.items() if k != FROM_ZERO} | {OPERANDS: (None, 0)}
+        return dataclasses.replace(node, category=OpCategory.OTHER, params=params)
+
+    @staticmethod
+    def _needed(graph: Graph) -> set[str]:
         needed: set[str] = set()
         for r in graph.repeats:
             first, second = (graph.nodes_under(g) for g in r.groups[:2])
@@ -533,22 +585,11 @@ class RemoveZeroSums:
                     for n, twin in zip(first, second, strict=True)
                     if len(graph.in_edges(twin.id)) > 1
                 }
-        brought: dict[str, Edge] = {}
+        return needed
 
-        def past(e: Edge) -> Edge:
-            return passed(brought[e.source], e) if e.source in brought else e
 
-        for n in graph.nodes:  # execution order: a chain resolves front to back
-            edge = _single_data_input(graph, n)
-            if n.params.get(FROM_ZERO) and edge is not None and n.id not in needed:
-                brought[n.id] = past(edge)
-        if not brought:
-            return graph
-        return rebuild(
-            graph,
-            nodes=[n for n in graph.nodes if n.id not in brought],
-            edges=[past(e) for e in graph.edges if e.target not in brought],
-        )
+def _marked(node: Node, mark: str) -> Node:
+    return dataclasses.replace(node, params={**node.params, mark: True})
 
 
 def dead_ends(graph: Graph) -> set[str]:
@@ -567,17 +608,47 @@ def dead_ends(graph: Graph) -> set[str]:
     return dead
 
 
+def _without_wires(graph: Graph) -> set[str]:
+    """Weights that were applied to a constant, and then not used."""
+    return {
+        n.id
+        for n in graph.nodes
+        if n.category is OpCategory.OTHER and not (n.module or KEPT in n.params)
+        if not (graph.in_edges(n.id) or graph.out_edges(n.id))
+    }
+
+
 class RemoveDeadEnds:
-    """Drop the operations whose result nothing needs (:func:`dead_ends`)."""
+    """Drop the operations whose result nothing needs (:func:`dead_ends`). If one of several copies
+    needs it, as with the attention weights that only the last layer returns, it stays in all,
+    marked :data:`IDLE` in the others. When the copies are ``folded``, what is still idle goes, if
+    nothing that stays needs it."""
 
     name = "remove-dead-ends"
 
+    def __init__(self, *, folded: bool = False) -> None:
+        self.folded = folded
+
     def apply(self, graph: Graph) -> Graph:
-        gone = dead_ends(graph)
-        if not gone:
+        marked = {n.id for n in graph.nodes if IDLE in n.params}
+        found = marked | _without_wires(graph) if self.folded else dead_ends(graph)
+        twins = [] if self.folded else twins_in(graph)
+        gone = agreed(found, twins)
+        while needed := {e.source for e in graph.edges if e.target not in gone} & gone:
+            gone = agreed(gone - needed, twins)
+        idle = set() if self.folded else found - gone
+        if not gone and idle == marked:
             return graph
+        nodes = []
+        for n in graph.nodes:
+            if n.id in idle ^ marked:
+                mark = {IDLE: True} if n.id in idle else {}
+                params = {k: v for k, v in n.params.items() if k != IDLE} | mark
+                n = dataclasses.replace(n, params=params)
+            if n.id not in gone:
+                nodes.append(n)
         edges = [e for e in graph.edges if e.source not in gone and e.target not in gone]
-        return rebuild(graph, nodes=[n for n in graph.nodes if n.id not in gone], edges=edges)
+        return rebuild(graph, nodes=nodes, edges=edges)
 
 
 class PruneEmptyGroups:
