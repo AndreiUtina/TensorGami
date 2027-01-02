@@ -289,7 +289,8 @@ def run(n: Node, came: list, wires: list, layer: torch.nn.Module | None, weights
     _check_readable(label, text.detail, came, layer is not None, weights)
     names = named(came)
     joined = steps[0] if steps and label == "‖" else label
-    if re.search(r"(?<!\S)[\d.]+ ‖|‖ [\d.]+(?!\S)", joined):
+    terms = joined.split(" ‖ ")  # a number alone, and not the 2 in ``x + 2 ‖ y``
+    if len(terms) > 1 and any(re.fullmatch(r"[\d.]+( / [\d.]+)?", term) for term in terms):
         found, steps = _beside(joined, n.output_shapes[0], names), steps[label == "‖" :]
     elif layer:  # its second line begins with its size
         found, steps = layer(*wires), steps[1:]

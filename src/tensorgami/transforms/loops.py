@@ -176,11 +176,12 @@ class FoldLoops:
         """The graph after each loop that is folded, one by one."""
         models = MODELS in graph.metadata  # several models: each stays what it is
         waiting = [g.id for g in graph.children(ROOT)] if models else [ROOT]
-        drawn = _drawn(graph, self.then)
+        drawn, known = _drawn(graph, self.then), _Known(graph)
         while waiting:
             around, last = waiting.pop(), None
-            while (loop := self._next(graph, around, last, drawn)) is not None:
+            while (loop := self._next(graph, known, around, last, drawn)) is not None:
                 graph, last = _fold(graph, around, loop, steps=self.time), loop
+                known = _Known(graph)
                 yield graph
             for child in graph.children(around):
                 depth = graph.depth(child.id) - models
@@ -189,14 +190,14 @@ class FoldLoops:
                     waiting.append(child.id)
 
     def _next(
-        self, graph: Graph, around: str, last: _Loop | None, drawn: frozenset[str]
+        self, graph: Graph, known: _Known, around: str, last: _Loop | None, drawn: frozenset[str]
     ) -> _Loop | None:
         """The loop to fold next: the one that saves the most boxes. If more are just like the
         last one, they go first: they may be parts of a loop whose passes look equal only when
         all of them are folded. Branches side by side go before all others: with their sum
         between them they look like a chain."""
-        items = _items(graph, around, drawn)
-        chains, fixed = _chains(graph, items), constants(graph)
+        items = _items(graph, known, around, drawn)
+        chains, fixed = _chains(graph, known, items), known.fixed
         apart = [item for item in items if not chains.keys() >= set(item.nodes)]
         found = [
             loop
@@ -275,10 +276,19 @@ def _drawn(graph: Graph, then: GraphTransform) -> frozenset[str]:
     return frozenset(found)
 
 
-def _items(graph: Graph, around: str, drawn: frozenset[str]) -> list[_Item]:
+class _Known:
+    """What the search has to know about a whole graph: found once, and not for each module."""
+
+    def __init__(self, graph: Graph) -> None:
+        self.place = {n.id: i for i, n in enumerate(graph.nodes)}
+        self.rows = rows_found(graph)
+        self.fixed = constants(graph)
+        self.dead = dead_ends(graph)
+
+
+def _items(graph: Graph, known: _Known, around: str, drawn: frozenset[str]) -> list[_Item]:
     """What a module holds, in the order it ran, but for the inputs and outputs of the figure."""
-    place = {n.id: i for i, n in enumerate(graph.nodes)}
-    found = rows_found(graph)
+    place, found = known.place, known.rows
 
     def item(nodes: Sequence[Node], what: Hashable, module: str, group: str = "") -> _Item:
         # names that differ in more than a number (``mu``, ``logvar``) mean different things
@@ -312,7 +322,7 @@ def _without_number(node: Node) -> Node:
     return dataclasses.replace(node, params={**node.params, "args": ((CONSTANT, ""),)})
 
 
-def _chains(graph: Graph, items: list[_Item]) -> dict[str, str | None]:
+def _chains(graph: Graph, known: _Known, items: list[_Item]) -> dict[str, str | None]:
     """Boxes that may stand between the passes of a loop → the last of them.
 
     ``a + b + c + …`` is one sum, though the trace has a ``+`` for each. If it adds up copies,
@@ -338,7 +348,7 @@ def _chains(graph: Graph, items: list[_Item]) -> dict[str, str | None]:
         same = Counter((does[e.source], e.source_port) for e in terms if e.source in does)
         if len(chain) > 1 and max(same.values(), default=0) > 1:
             chains |= dict.fromkeys(chain, chain[0])
-    return chains | {n: None for n in dead_ends(graph) if n not in chains}
+    return chains | {n: None for n in known.dead if n not in chains}
 
 
 def _kinds(graph: Graph, items: list[_Item]) -> dict[str, int]:
