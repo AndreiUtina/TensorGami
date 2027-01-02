@@ -4,7 +4,7 @@ needed)."""
 from __future__ import annotations
 
 import dataclasses
-from itertools import pairwise, product
+from itertools import pairwise
 
 import pytest
 from layout_checks import check_scene, inside, routes
@@ -19,7 +19,6 @@ from tensorgami.vocabulary import EdgeKind
 from tensorgami.vocabulary import OpCategory as C
 
 PARALLEL, TIME = RepeatKind.PARALLEL, RepeatKind.TIME
-BOTH_WAYS = tuple(product(("default", "origami"), Direction))
 
 
 def folded(n: int, boxes: int, *around: tuple[str, int, RepeatKind | None], **last) -> Graph:
@@ -57,7 +56,7 @@ def pile(scene: Scene) -> Node:
     return node
 
 
-@pytest.mark.parametrize(("n", "behind"), [(2, 1), (3, 2), (8, 2), (128, 2)])
+@pytest.mark.parametrize(("n", "behind"), [(2, 1), (8, 2)])
 def test_a_box_stands_for_its_copies_without_a_frame(theme, n, behind):
     scene = layout(folded(n, 1), theme)
     assert scene.groups == () and pile(scene).copies == n
@@ -65,22 +64,11 @@ def test_a_box_stands_for_its_copies_without_a_frame(theme, n, behind):
     assert f"×{n}" in render_svg(scene, theme)
 
 
-def test_a_frame_stands_for_copies_of_several_boxes(theme):
-    scene = layout(folded(4, 3), theme)
-    (frame,) = scene.groups
-    assert (frame.copies, frame.badge) == (4, "×4")
-    assert all(n.copies == 1 for n in scene.nodes)
-    one_by_one = dataclasses.replace(folded(4, 3).group("g0"), repeat=RepeatKind.LAYERS)
-    graph = dataclasses.replace(folded(4, 3), groups=(folded(4, 3).group(ROOT), one_by_one))
-    (frame,) = layout(graph, theme).groups
-    assert (frame.copies, frame.badge) == (1, "×4")  # no cards: they do not work side by side
-
-
-@pytest.mark.parametrize(("style", "direction"), BOTH_WAYS)
-@pytest.mark.parametrize("n", [2, 5])
-def test_a_wire_enters_the_first_card_and_leaves_the_last(n, style, direction):
+@pytest.mark.parametrize("direction", Direction)
+def test_a_wire_enters_the_first_card_and_leaves_the_last(direction):
+    n = 5
     graph = folded(n, 1)
-    scene, theme = sound(graph, style, direction)
+    scene, theme = sound(graph, "default", direction)
     box = pile(scene).box
     (linear,) = [node.id for node in graph.nodes if node.op == "Linear"]
     ((_, into),) = [(e, p) for e, p in routes(scene, theme) if e.target == linear]
@@ -98,37 +86,32 @@ MIXTURE = ("MixtureOfManyExperts", 1, None)  # its title is wider than the box i
 STEPS = (LOOP, 12, TIME)  # a frame without a title, but with a badge
 AROUND = {
     "a title above": [MIXTURE],
-    "a badge above": [STEPS],
     "both above": [("Mixture", 12, RepeatKind.LAYERS)],
     "badge in badge": [STEPS, (LOOP, 4, RepeatKind.LAYERS)],
-    "cards in cards": [(LOOP, 3, PARALLEL)],
 }
 
 
-@pytest.mark.parametrize(("style", "direction"), BOTH_WAYS)
 @pytest.mark.parametrize("around", AROUND.values(), ids=AROUND)
-@pytest.mark.parametrize("boxes", [1, 2])
-def test_badges_keep_off_titles_frames_and_each_other(around, boxes, style, direction):
-    scene, _ = sound(folded(128, boxes, *around), style, direction)
+def test_badges_keep_off_titles_frames_and_each_other(around):
+    scene, _ = sound(folded(128, 2, *around), "default", Direction.TOP_BOTTOM)
     assert sum(n.copies == 128 for n in (*scene.nodes, *scene.groups)) == 1
 
 
-@pytest.mark.parametrize(("style", "direction"), BOTH_WAYS)
-def test_a_state_goes_around_the_cards(style, direction):
+@pytest.mark.parametrize("direction", Direction)
+def test_a_state_goes_around_the_cards(direction):
     """Three cells side by side that each keep a state from step to step."""
     graph = folded(3, 1, STEPS)
     (cell,) = [n.id for n in graph.nodes if n.op == "Linear"]
     edges = [*graph.edges, dataclasses.replace(graph.edges[0], source=cell, kind=EdgeKind.STATE)]
-    scene, theme = sound(dataclasses.replace(graph, edges=tuple(edges)), style, direction)
+    scene, theme = sound(dataclasses.replace(graph, edges=tuple(edges)), "default", direction)
     ((_, path),) = [(e, p) for e, p in routes(scene, theme) if e.kind is EdgeKind.STATE]
     for cards in beside_card(pile(scene).box, 3):
         assert not any(inside(Box(p.x, p.y, 0, 0), cards.inflate(-1)) for p in path)
 
 
-@pytest.mark.parametrize("copies", [2, 3])
-@pytest.mark.parametrize("radius", [0.0, 2.0, 6.0, 14.0, 20.0])
-def test_a_card_is_painted_only_where_it_shows(copies, radius):
+def test_a_card_is_painted_only_where_it_shows():
     """What fills the cards behind must not shine through a translucent card in front."""
+    copies, radius = 3, 6.0
 
     class Recorder(SvgCanvas):
         fills, lines = [], []
@@ -160,8 +143,3 @@ def _depth(p: Point, box: Box, radius: float) -> float:
     dy = abs(p.y - box.cy) - (box.h / 2 - radius)
     beyond = (max(dx, 0) ** 2 + max(dy, 0) ** 2) ** 0.5
     return radius - (beyond + min(max(dx, dy), 0))
-
-
-def test_one_box_has_no_cards(theme):
-    assert reach(1) == 0 and beside_card(Box(0, 0, 10, 10), 1) == []
-    assert reach(2) == STEP

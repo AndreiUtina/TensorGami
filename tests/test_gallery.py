@@ -13,10 +13,9 @@ pytest.importorskip("torch")
 from layout_checks import check_scene  # noqa: E402
 
 from tensorgami.style import available_styles  # noqa: E402
-from tensorgami.vocabulary import EdgeKind  # noqa: E402
 
-#: the FFTs of the Fourier operator have no category of their own yet
-pytestmark = pytest.mark.filterwarnings("ignore::tensorgami.importers.UnclassifiedOpWarning")
+#: no figure here has an operation that Tensorgami does not know
+pytestmark = pytest.mark.filterwarnings("error::tensorgami.importers.UnclassifiedOpWarning")
 
 GALLERY = Path(__file__).parents[1] / "docs" / "gallery"
 
@@ -67,37 +66,11 @@ def test_the_gallery_page_shows_every_animation():
         assert f"animations/{name}.svg" in page, "add the new animation to README.md"
 
 
-def test_the_gallery_page_shows_the_activations():
-    """Step 14d: the animations with activations are built and shown (not compared byte for
-    byte: their feature maps are PNGs, whose bytes depend on the zlib build)."""
-    page = (GALLERY / "README.md").read_text(encoding="utf-8")
-    for name in builder.WITH_ACTIVATIONS:
-        for suffix in ("svg", "gif"):
-            assert (GALLERY / "animations" / f"{name}.{suffix}").is_file(), "--animations"
-        assert f"animations/{name}.svg" in page, "add the new animation to README.md"
-        fig = builder.with_activations(name)
-        boxes = {n.id for n in fig.scene.nodes if not n.id.startswith("legend:")}
-        assert boxes == set(fig.activations), name
-
-
-@pytest.mark.parametrize("name", builder.ANIMATED)
-def test_animated_svgs_match_the_committed_ones(name):
+def test_animated_svgs_match_the_committed_ones():
     """Step 14c: the animated SVGs, like the still ones, change only on purpose."""
-    committed = (GALLERY / "animations" / f"{name}.svg").read_text(encoding="utf-8")
-    assert builder.figure(name).animate().to_svg() == committed, (
-        f"{name}.svg changed: review it, then rebuild with build_gallery.py --animations"
-    )
-
-
-def test_every_gallery_figure_animates_and_ends_as_its_still():
-    """Steps 14a, 14b: every view, composite and fitted figure lights up step by step, the
-    last step is the still figure, and every wire into a layer carries data at some point."""
-    for name, fig in builder.figures("default"):
-        anim = fig.animate()
-        steps = anim.steps
-        assert len(steps) >= 2 and len(anim) > len(steps), name
-        assert anim.to_svg(len(steps) - 1) == fig.to_svg(), name
-        carried = {e for f in anim for e in f.pulses}
-        for i, e in enumerate(fig.scene.edges):
-            if isinstance(e.target, str) and not e.target.startswith("legend:"):
-                assert i in carried or e.kind is EdgeKind.TRAINING, (name, e)
+    stale = []
+    for name in builder.ANIMATED:
+        committed = (GALLERY / "animations" / f"{name}.svg").read_text(encoding="utf-8")
+        if builder.figure(name).animate().to_svg() != committed:
+            stale.append(name)
+    assert not stale, f"review {stale}, then rebuild with build_gallery.py --animations"

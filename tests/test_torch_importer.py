@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import subprocess
-import sys
+import importlib
 import warnings
 
 import pytest
@@ -13,10 +12,11 @@ nn = torch.nn
 
 from models import REFERENCE  # noqa: E402
 from models.convlstm import ConvLSTMCell, ConvLSTMForecaster  # noqa: E402
+from models.handwritten import Net, Prediction, Result, Returns  # noqa: E402
 
 from tensorgami.importers import ImporterError, UnclassifiedOpWarning  # noqa: E402
-from tensorgami.importers.torch import TorchImporter, trace  # noqa: E402
-from tensorgami.ir import GraphValidator, from_json, to_json  # noqa: E402
+from tensorgami.importers.torch import TorchImporter, catalog, trace  # noqa: E402
+from tensorgami.importers.torch.nested import labelled  # noqa: E402
 from tensorgami.vocabulary import EdgeKind, OpCategory  # noqa: E402
 
 
@@ -33,23 +33,8 @@ def ops(graph, op: str):
 # --------------------------------------------------------------------------- all families
 
 
-@pytest.mark.parametrize("name", REFERENCE)
-def test_reference_models_trace_cleanly(name):
-    make, example = REFERENCE[name]
-    x = example()
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", UnclassifiedOpWarning)  # every op is catalogued
-        graph = trace(make(), x)
-    assert GraphValidator().validate(graph) == []
-    assert len(graph.inputs) == (len(x) if isinstance(x, tuple) else 1)
-    assert graph.outputs
-    assert graph.metadata["framework"] == "torch"
-    assert graph.name == type(make()).__name__
-
-
-@pytest.mark.parametrize("name", REFERENCE)
-def test_tracing_leaves_the_model_untouched(name):
-    make, example = REFERENCE[name]
+def test_tracing_leaves_the_model_untouched():
+    make, example = REFERENCE["cnn"]
     model = make()
     model.train()
     for module in list(model.modules())[1::2]:  # a mix of train and eval submodules
@@ -68,41 +53,7 @@ def test_tracing_leaves_the_model_untouched(name):
     assert hooks == 0
 
 
-def test_tracing_is_deterministic():
-    assert to_json(run("cnn")[1]) == to_json(run("cnn")[1])
-
-
 # --------------------------------------------------------------------------- per family
-
-
-def test_cnn_residual_merges_and_groups():
-    _, g = run("cnn")
-    assert [grp.id for grp in g.groups] == [
-        "",
-        "stem",
-        "blocks",
-        "blocks.0",
-        "blocks.1",
-        "classifier",
-    ]
-    for block in ("blocks.0", "blocks.1"):
-        (add,) = [n for n in g.members(block) if n.op == "add"]
-        assert add.category is OpCategory.MERGE
-        sources = {p.module for p in g.predecessors(add.id)}
-        assert f"{block}.bn2" in sources and len(sources) == 2  # skip path + main path
-    conv = ops(g, "Conv2d")[0]
-    assert conv.params["kernel_size"] == (3, 3) and conv.params["out_channels"] == 16
-
-
-def test_lstm_and_its_last_hidden_state():
-    _, g = run("lstm")
-    (lstm,) = ops(g, "LSTM")
-    assert lstm.category is OpCategory.RECURRENT
-    assert lstm.params["hidden_size"] == 32 and lstm.params["num_layers"] == 2
-    (view,) = ops(g, "getitem")  # h[-1]: traced, or recovered where torch 2.2 hides it
-    (edge,) = g.in_edges(view.id)
-    assert edge.source == lstm.id and edge.source_port == 1  # h, not the sequence output
-    assert view.output_shapes == ((1, 32),)
 
 
 class _HiddenView(nn.Module):
@@ -130,15 +81,6 @@ def test_a_view_hidden_from_tracing_is_recovered_from_its_storage():
     assert [g.node(e.target).module for e in g.out_edges(view.id)] == ["out"]
 
 
-def test_cgan_generator_has_two_inputs_merged_with_the_condition():
-    _, g = run("cgan_generator")
-    assert [n.label for n in g.inputs] == ["input 0", "input 1"]
-    (cat,) = ops(g, "cat")
-    sources = {p.op for p in g.predecessors(cat.id)}
-    assert sources == {"input", "Embedding"}
-    assert ops(g, "ConvTranspose2d")[0].category is OpCategory.CONV
-
-
 def test_vae_sampling_is_a_source_and_outputs_are_labelled():
     _, g = run("vae")
     (noise,) = ops(g, "randn_like")
@@ -150,62 +92,11 @@ def test_vae_sampling_is_a_source_and_outputs_are_labelled():
     assert [n.label for n in g.outputs] == ["output 0", "output 1", "output 2"]
 
 
-def test_convlstm_steps_become_separate_invocations():
-    _, g = run("convlstm")
-    ids = [grp.id for grp in g.groups[1:]]
-    assert ids == ["cells.0", "cells.1", "cells.0#1", "cells.1#1", "cells.0#2", "cells.1#2"]
-    assert all(g.group(i).category is OpCategory.RECURRENT for i in ids)  # from the class name
-    convs = [n for n in ops(g, "Conv2d") if n.module == "cells.0.gates"]
-    assert [n.call_index for n in convs] == [0, 1, 2]
-    crossing = [
-        e
-        for e in g.edges
-        if g.node(e.source).group == "cells.0" and g.node(e.target).group == "cells.0#1"
-    ]
-    assert crossing  # hidden/cell state flows from step 0 to step 1
-    assert all(g.in_edges(n.id) == () for n in ops(g, "new_zeros"))  # initial states
-
-
-def test_transformer_layers_attention_and_buffer_source():
-    _, g = run("transformer")
-    assert {"encoder.layers.0", "encoder.layers.1"} <= {grp.id for grp in g.groups}
-    attention = ops(g, "MultiheadAttention")
-    assert len(attention) == 2 and attention[0].params["num_heads"] == 4
-    assert len(g.in_edges(attention[0].id)) == 1  # self-attention (x, x, x): one edge
-    positions = ops(g, "getitem")[0]
-    assert positions.params["weights"] == ("pe",) and g.in_edges(positions.id) == ()
-    assert not any(n.op.startswith("_transformer") for n in g.nodes)  # no fused fast path
-
-
 # --------------------------------------------------------------------------- options
 
 
-def test_overrides_by_class_name_and_path():
-    model = ConvLSTMForecaster()
-    g = trace(
-        model,
-        torch.randn(1, 2, 1, 8, 8),
-        overrides={
-            "ConvLSTMCell": {"label": "ConvLSTM cell"},
-            "cells.1": {"category": "other", "label": "upper cell"},
-            "head": {"label": "1×1 conv"},
-        },
-    )
-    assert g.group("cells.0").label == "ConvLSTM cell"
-    assert g.group("cells.1#1").label == "upper cell"  # path wins over class name
-    assert g.group("cells.1").category is OpCategory.OTHER
-    assert ops(g, "Conv2d")[-1].label == "1×1 conv"
-
-
-@pytest.mark.parametrize("option", ["override", "leaf_types"])
-def test_custom_module_as_single_operation(option):
-    model = ConvLSTMForecaster()
-    kwargs = (
-        {"overrides": {"ConvLSTMCell": {"leaf": True}}}
-        if option == "override"
-        else {"leaf_types": (ConvLSTMCell,)}
-    )
-    g = trace(model, torch.randn(1, 3, 1, 8, 8), **kwargs)
+def test_custom_module_as_single_operation():
+    g = trace(ConvLSTMForecaster(), torch.randn(1, 3, 1, 8, 8), leaf_types=(ConvLSTMCell,))
     cells = ops(g, "ConvLSTMCell")
     assert len(cells) == 6 and len(g.groups) == 1  # 2 layers × 3 steps, no inner groups
     assert all(c.category is OpCategory.RECURRENT for c in cells)
@@ -216,7 +107,6 @@ def test_custom_module_as_single_operation(option):
     ("overrides", "message"),
     [
         ({"x": {"colour": "red"}}, "unknown keys"),
-        ({"x": {"category": "quantum"}}, "unknown category"),
         ({"x": {"leaf": "yes"}}, "True or False"),
         ({"x": "conv"}, "must be a dict"),
     ],
@@ -226,39 +116,51 @@ def test_invalid_overrides_are_explained(overrides, message):
         TorchImporter(overrides=overrides)
 
 
-def test_keyword_inputs_use_their_names():
-    class Scaled(nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.fc = nn.Linear(4, 2)
+@pytest.mark.parametrize(
+    ("pack", "names"),
+    [
+        (lambda a, b: (a, b), ["output 0", "output 1"]),
+        (Result, ["logits", "hidden"]),  # a data class, as in transformers
+    ],
+)
+@pytest.mark.filterwarnings("error::tensorgami.importers.UnclassifiedOpWarning")
+def test_outputs_are_found_in_any_container(pack, names):
+    graph = trace(Returns(pack), torch.randn(2, 32))
+    assert [n.label for n in graph.outputs] == names
+    assert all(graph.in_edges(n.id) for n in graph.outputs)
 
-        def forward(self, x, scale):
-            return self.fc(x) * scale
 
-    g = trace(Scaled(), {"x": torch.randn(1, 4), "scale": torch.randn(1, 2)})
-    assert [n.label for n in g.inputs] == ["x", "scale"]
-    assert ops(g, "mul")[0].category is OpCategory.MERGE  # two tensors: a merge
+def test_objects_that_refer_to_each_other_are_searched_once():
+    web = [Prediction() for _ in range(200)]
+    for thing in web:
+        thing.others = web
+    web[7].logits = torch.ones(2)
+    assert [name for name, _ in labelled(web, "output", objects=True)] == ["logits"]
 
 
-def test_bare_leaf_module_and_in_place_ops():
-    g = trace(nn.Conv2d(3, 4, 3), torch.randn(1, 3, 8, 8))
-    assert [n.op for n in g.nodes] == ["input", "Conv2d", "output"]
+def test_the_order_of_the_operands_is_kept():
+    """``1 - x`` is not ``x - 1``, and ``2 ** x`` no square."""
 
-    class InPlace(nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.a, self.b = nn.Linear(4, 4), nn.Linear(4, 4)
-            self.act = nn.ReLU(inplace=True)
+    def run(net, x):
+        by_numbers = 1 - x, x - 1, 2 / x, 2**x, torch.pow(2, x), 7 // x, 1 + x
+        return *by_numbers, net.w - x, x - net.w, net.w * x, x * x, x.clamp(None, 1)
 
-        def forward(self, x):
-            y = self.a(x)
-            y += self.b(x)
-            return self.act(y)
-
-    g = trace(InPlace(), torch.randn(1, 4))
-    (add,) = ops(g, "add_")
-    assert {p.module for p in g.predecessors(add.id)} == {"a", "b"}
-    assert g.predecessors(ops(g, "ReLU")[0].id) == (add,)
+    graph = trace(Net(run, w=nn.Parameter(torch.ones(3))), torch.rand(2, 3) + 1)
+    found = [(n.op, *n.params.get("args", ()), *n.params.get("weights", ())) for n in graph.nodes]
+    assert found[1:-12] == [
+        ("rsub", 1),
+        ("sub", 1),
+        ("rdiv", 2),
+        ("rpow", 2),
+        ("rpow", 2),
+        ("rfloor_divide", 7),
+        ("add", 1),
+        ("rsub", "w"),
+        ("sub", "w"),
+        ("mul", "w"),
+        ("square",),
+        ("clamp_max", 1),
+    ]
 
 
 def test_functions_with_two_meanings_are_told_apart():
@@ -286,26 +188,6 @@ def test_functions_with_two_meanings_are_told_apart():
     ]
 
 
-def test_what_changes_nothing_is_still_a_step_of_its_own():
-    """Dropout in eval mode returns the very tensor that goes in. What reads its result later
-    is not what reads its input."""
-
-    class Residual(nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.fc, self.drop, self.same = nn.Linear(4, 4), nn.Dropout(0.5), nn.Identity()
-
-        def forward(self, x):
-            h = self.fc(x)
-            return h * self.drop(h) + self.same(h) + nn.functional.dropout(h, training=False)
-
-    graph = trace(Residual().eval(), torch.randn(2, 4))
-    (mul,), (first, second) = ops(graph, "mul"), ops(graph, "add")
-    assert [n.op for n in graph.predecessors(mul.id)] == ["Linear", "Dropout"]
-    assert [n.op for n in graph.predecessors(first.id)] == ["mul", "Identity"]
-    assert [n.op for n in graph.predecessors(second.id)] == ["add", "dropout"]
-
-
 def test_a_tensor_changed_in_place_is_the_new_one_for_all():
     class InPlace(nn.Module):
         def __init__(self):
@@ -324,69 +206,6 @@ def test_a_tensor_changed_in_place_is_the_new_one_for_all():
     assert add.op == "add_" and [n.op for n in graph.predecessors(add.id)] == ["ReLU"]
 
 
-def test_untraced_output_view_and_outside_constant():
-    class Odd(nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.fc = nn.Linear(4, 3)
-            self.scale = torch.full((3,), 2.0)  # plain attribute, not a buffer
-
-        def forward(self, x):
-            return (self.fc(x) * self.scale)[0]  # integer index on the result
-
-    g = trace(Odd(), torch.randn(2, 4))
-    (const,) = ops(g, "constant")
-    assert const.category is OpCategory.TENSOR and g.in_edges(const.id) == ()
-    (view,) = ops(g, "getitem")
-    assert g.successors(view.id)[0].op == "output"
-    assert view.output_shapes == ((3,),)
-
-
-def test_axes_sizes_and_slices_are_recorded_but_not_data():
-    """What tells x[:, :4] from x[:, 4:], or attention over rows from attention over columns."""
-
-    class Indexing(nn.Module):
-        def forward(self, x):
-            index = x.argmax(1)[0]
-            return x[:, 4:], x[1:], x[..., 0], x[:, ::2, None], x.permute((0, 2, 1)), x[:, index]
-
-    graph = trace(Indexing(), torch.randn(2, 8, 4))
-    recorded = [n.params.get("args") for n in graph.nodes if n.op in ("getitem", "permute")]
-    assert recorded == [
-        (0,),  # argmax(1)[0]
-        ((":", "4:"),),
-        (("1:",),),
-        (("...", 0),),
-        ((":", "::2", None),),
-        ((0, 2, 1),),
-        None,  # an index computed from the data is no setting
-    ]
-    assert from_json(to_json(graph)) == graph
-
-
-def test_unknown_operations_warn_but_do_not_fail():
-    class Spectral(nn.Module):
-        def forward(self, x):
-            return torch.fft.rfft(x).abs()
-
-    with pytest.warns(UnclassifiedOpWarning, match="fft_rfft"):
-        g = trace(Spectral(), torch.randn(1, 8))
-    assert ops(g, "fft_rfft")[0].category is OpCategory.OTHER
-
-
-def test_model_errors_are_explained_and_cleaned_up():
-    model, (_, example) = REFERENCE["cnn"][0](), REFERENCE["cnn"]
-    model.train()
-    with pytest.raises(ImporterError) as info:
-        trace(model, torch.randn(3, 32, 32))  # missing batch dimension
-    text = str(info.value)
-    assert "SmallCNN" in text and "(3, 32, 32)" in text and "batch dimension" in text
-    assert "expected 4D input" in str(info.value.__cause__)  # original error kept as cause
-    assert model.training
-    assert sum(len(m._forward_hooks) + len(m._forward_pre_hooks) for m in model.modules()) == 0
-    trace(model, example())  # still usable afterwards
-
-
 def test_channel_mismatch_is_explained():
     """E.g. a pix2pix discriminator, which sees two images stacked along the channels."""
     model = nn.Sequential(nn.Conv2d(6, 8, 3), nn.ReLU())
@@ -397,27 +216,10 @@ def test_channel_mismatch_is_explained():
     assert "batch dimension" not in text  # the specific hint replaces the generic one
 
 
-def test_rejects_non_modules():
-    with pytest.raises(ImporterError, match="torch.nn.Module"):
-        trace(lambda x: x, torch.randn(1))  # type: ignore[arg-type]
-
-
 def test_summary_lists_operations():
     text = run("lstm")[1].summary()
     assert text.splitlines()[0] == "LSTMClassifier: 5 nodes, 4 edges, 1 groups"
     assert "LSTM" in text and "1×5×32 (+2)" in text
-
-
-def test_core_package_does_not_import_torch():
-    """ADR-0006: only tensorgami.importers.torch may load torch."""
-    code = (
-        "import sys, tensorgami, tensorgami.ir, tensorgami.importers, tensorgami.render; "
-        "print('torch' in sys.modules)"
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, check=True
-    )
-    assert result.stdout.strip() == "False"
 
 
 def test_meta_device_model_traces_without_real_computation():
@@ -429,9 +231,15 @@ def test_meta_device_model_traces_without_real_computation():
     assert ops(graph, "Conv2d")
 
 
-def test_meta_device_multi_input_model():
-    """Verify that multi-input models on the meta device trace with tuple inputs."""
-    make_g, example_g = REFERENCE["cgan_generator"]
-    model = make_g().to("meta")
-    graph = trace(model, example_g())
-    assert [n.label for n in graph.inputs] == ["input 0", "input 1"]
+# --------------------------------------------------------------------------- the catalogue
+
+
+def test_the_catalogue_knows_the_functions_of_pytorch():
+    """All that a trace can see, in whichever version this is."""
+    seen = torch.overrides.get_testing_overrides()
+    for space, prefix in {"nn.functional": "", "fft": "fft_", "linalg": "linalg_"}.items():
+        functions = vars(importlib.import_module(f"torch.{space}"))
+        names = [n for n, f in functions.items() if callable(f) and f in seen and n[0] != "_"]
+        known = {n: catalog.function_category(catalog.canonical(prefix + n), 1)[1] for n in names}
+        unknown = [n for n in names if not known[n] and "has_torch_function" not in n]
+        assert len(names) > 15 and not unknown

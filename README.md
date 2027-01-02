@@ -76,6 +76,9 @@ tg.draw(model, x, view="volume")                   # CNN layers as tensor volume
 tg.draw(model, x, view="cell")                     # an LSTM / GRU cell as its gates
 tg.draw(unet, x, u_shape=False)                    # keep a U-Net on one line (default: a U)
 tg.draw(model, x, overrides={"classifier.6": {"label": "logits"}})       # rename a box
+tg.register_category("message passing", color="#0dcfff")                 # a category of your own …
+tg.register_operation("index_add", category="message passing")           # … and what belongs to it
+tg.draw(graph)                                     # a graph that you built, or edited by hand
 tg.draw(vae, x, annotations=[tg.Loss("KL divergence", "mu", "logvar")])  # a loss term
 tg.draw({"generator": G, "discriminator": D}, {"generator": (z, y), "discriminator": (x, y)},
         links=[("generator", "discriminator.input 0")],     # several models, wired together
@@ -85,8 +88,10 @@ tg.draw({"generator": G, "discriminator": D}, {"generator": (z, y), "discriminat
 - **Levels of detail**: the whole system, stages, layers or single operators. Repeated blocks
   fold into one frame marked ×N, and so do loops in your code: parallel experts become a pile of
   cards, the steps of a solver "×4 steps". Activations fold into the layer before them, and shapes
-  appear on the wires where they change. With `level="auto"` a large network closes its modules,
-  innermost first, until the text is easy to read on the page, the slide or the screen.
+  appear on the wires where they change. What you compute between the layers is written as a
+  formula, `x / √mean(x²)`; masks, indices and constants take no boxes. With `level="auto"` a large
+  network closes its modules, innermost first, until the text is easy to read on the page, the slide
+  or the screen.
 - **Views**: block diagrams (`view="block"`), recurrent networks unrolled over time
   (`"unrolled"`), CNNs as 3-D tensor volumes (`"volume"`) and recurrent cells as their gates
   (`"cell"`). Encoder–decoders with nested skips (U-Net, pix2pix) fold into a U.
@@ -98,6 +103,10 @@ tg.draw({"generator": G, "discriminator": D}, {"generator": (z, y), "discriminat
   black-and-white print, and in four palettes: `colorblind` (safe for colour-vision
   deficiency), `tab10` (matplotlib's colours), `vivid` (for slides and posters) and `mono` (one
   hue).
+- **Operations of your own**: `tg.register_category` adds a kind of operation, with a colour that
+  every style knows how to use. `tg.register_operation` says which category and name a module or a
+  PyTorch function has, in every figure; `overrides=` says it for one. What you mark is always drawn
+  ([example](examples/graph_network.py)).
 - **Slides**: `fit="slide"` draws a figure for a 16:9 slide, with text sized for a projector
   and the layout chosen to make it as large as possible; saved at the slide's size.
 - **Animations**: `fig.animate()` lights the figure up as the model runs, layer after layer
@@ -142,7 +151,10 @@ Notebooks with every option, already run, are in
   AlexNet, BERT, LSTM, U-Net, Faster R-CNN, ViT, LeNet-5, YOLO), each drawn by Tensorgami
   next to the paper's own figure.
 
-The pipeline's stages can also be used one by one, e.g. to inspect what was captured:
+The script [`graph_network.py`](examples/graph_network.py) draws a network on molecules, with
+"message passing" as a category of its own.
+
+The pipeline's stages can also be used one by one, e.g. to inspect or edit what was captured:
 
 ```python
 from tensorgami.importers.torch import trace
@@ -151,6 +163,7 @@ from tensorgami.transforms import simplify
 graph = trace(model, torch.randn(1, 3, 32, 32))
 print(graph.summary())                     # every operation, its module and shape
 print(simplify(graph, level=2).summary())  # layers: activations folded, repeats ×N
+tg.draw(graph, level=2)                    # the figure, from the graph instead of the model
 ```
 
 Background: the

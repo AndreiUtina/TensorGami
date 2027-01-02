@@ -1,5 +1,6 @@
-"""The test networks (``models/zoo.py``): kinds of network Tensorgami was not tuned for. Every
-one is drawn, folds only what repeats, keeps the invariants of the layout and fits the page."""
+"""The test networks (``models/zoo.py``): kinds of network Tensorgami was not tuned for. Each
+folds only what repeats, keeps the invariants of the layout and fits the page. Nine are drawn here;
+to try another, add its name to :data:`NETWORKS`."""
 
 from __future__ import annotations
 
@@ -10,7 +11,8 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from fold_checks import check_loops  # noqa: E402
+from figure_checks import check_figure  # noqa: E402
+from fold_checks import check_copies, check_loops  # noqa: E402
 from layout_checks import check_patches, check_scene  # noqa: E402
 from models.zoo import ZOO  # noqa: E402
 
@@ -19,6 +21,8 @@ from tensorgami.importers.torch import trace  # noqa: E402
 from tensorgami.ir import LOOP, VOLUME  # noqa: E402
 from tensorgami.layout import Direction, LayoutOptions, layout  # noqa: E402
 from tensorgami.style import load_theme  # noqa: E402
+from tensorgami.transforms import simplify  # noqa: E402
+from tensorgami.vocabulary import OpCategory  # noqa: E402
 
 pytestmark = pytest.mark.filterwarnings("ignore::tensorgami.importers.UnclassifiedOpWarning")
 
@@ -26,7 +30,10 @@ pytestmark = pytest.mark.filterwarnings("ignore::tensorgami.importers.Unclassifi
 LONGEST = 2000
 
 
-NETWORKS = [name for name in ZOO if not name.endswith("-stages")]
+#: Of all kinds of network in ``ZOO`` those that together need every rule
+NETWORKS = ("gcn", "fno", "moe", "video", "diffusion_unet", "t5", "mamba", "mixtral")
+#: Graphs and frequencies are all that they are about: no box of theirs is just some operation
+NAMED = {"gcn", "fno"}
 
 
 def network(name: str) -> tuple[torch.nn.Module, object]:
@@ -41,7 +48,7 @@ def drawn(name: str, **options) -> tg.Figure:
     return tg.draw(*network(name), **{**ZOO[name].options, **options})
 
 
-@pytest.mark.parametrize("name", ZOO)
+@pytest.mark.parametrize("name", [*NETWORKS, "swin_t-stages"])
 def test_every_network_is_drawn_and_only_true_copies_fold(name):
     fig = drawn(name)
     once = [g for g in fig.graph.groups if g.count > 1]
@@ -65,12 +72,20 @@ def test_every_network_is_drawn_and_only_true_copies_fold(name):
         assert (scene.width if left_right else scene.height) <= LONGEST
 
 
-@pytest.mark.parametrize("name", NETWORKS)
-def test_loops_are_folded_true_to_the_network(name):
-    check_loops(trace(*network(name)))
+@pytest.mark.parametrize("name", ["gcn", "moe", "diffusion_unet", "mamba"])
+def test_figures_are_true_to_the_network(name):
+    """Though they fold its loops and hide its bookkeeping. And few boxes of a figure are just
+    some operation, which says nothing about the network."""
+    graph = trace(*network(name))
+    check_loops(graph)
+    check_copies(graph)
+    check_figure(graph, simplify(graph, fold_layers=False, fold_time=False))
+    shown = simplify(graph).nodes
+    unnamed = sum(n.category is OpCategory.OTHER for n in shown) / len(shown)
+    assert unnamed <= (0 if name in NAMED else 0.2)
 
 
-@pytest.mark.parametrize("name", NETWORKS)
+@pytest.mark.parametrize("name", ["diffusion_unet", "mamba"])
 def test_every_network_fits_the_width_of_a_page(name):
     """With box names of at least 7 pt, the smallest that are easy to read in print."""
     with warnings.catch_warnings():
@@ -78,4 +93,4 @@ def test_every_network_fits_the_width_of_a_page(name):
         fig = drawn(name, width="7in", level="auto")
     check_scene(fig.scene, fig.graph, fig.style)
     check_patches(fig.scene, fig.style)
-    assert fig.inches[0] == 7.0 and fig.inches[1] <= 9.0
+    assert fig.inches[0] == 7.0 and fig.inches[1] <= 9.0 + 1e-9

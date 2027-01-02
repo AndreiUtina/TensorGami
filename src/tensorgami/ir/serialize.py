@@ -33,6 +33,7 @@ def to_dict(graph: Graph) -> dict[str, Any]:
                 "count": g.count,
                 **({"repeat": g.repeat.value} if g.repeat else {}),
                 **({"folded": [list(ids) for ids in g.folded]} if g.folded else {}),
+                **({"open": True} if g.open else {}),
             }
             for g in graph.groups
         ],
@@ -46,6 +47,7 @@ def to_dict(graph: Graph) -> dict[str, Any]:
                 "call_index": n.call_index,
                 "params": {k: _param_out(v) for k, v in n.params.items()},
                 "outputs": [list(s) for s in n.output_shapes],
+                **({"types": [t.value for t in n.output_types]} if n.output_types else {}),
                 "module": n.module,
                 "count": n.count,
             }
@@ -91,6 +93,7 @@ def from_dict(data: Mapping[str, Any], *, validate: bool = True) -> Graph:
                     count=g.get("count", 1),
                     repeat=RepeatKind(g["repeat"]) if g.get("repeat") else None,
                     folded=tuple(tuple(ids) for ids in g.get("folded", ())),
+                    open=g.get("open", False),
                 )
                 for g in data["groups"]
             ),
@@ -106,6 +109,7 @@ def from_dict(data: Mapping[str, Any], *, validate: bool = True) -> Graph:
                     tuple(_shape_in(s) for s in n.get("outputs", [])),
                     n.get("module", ""),
                     n.get("count", 1),
+                    tuple(n.get("types", ())),
                 )
                 for n in data["nodes"]
             ),

@@ -185,7 +185,7 @@ class CirclePainter:
 
     @staticmethod
     def _radius(node: Node) -> float:
-        return min(node.box.w, node.box.h) / 2
+        return (node.circle or min(node.box.w, node.box.h)) / 2
 
 
 class TrapezoidPainter:

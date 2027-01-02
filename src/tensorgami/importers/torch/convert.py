@@ -12,47 +12,53 @@ Data flow is recovered from tensor identity. Two PyTorch-specific gaps are close
 
 from __future__ import annotations
 
-from collections import Counter
+import dataclasses
+import numbers
 from collections.abc import Sequence
-from dataclasses import dataclass, field
 from typing import Any
 
 import torch
 
 from tensorgami.activations import Activation
+from tensorgami.importers.overrides import Override, Overrides
+from tensorgami.importers.report import TraceReport
 from tensorgami.importers.torch.capture import activation
 from tensorgami.importers.torch.catalog import (
     FUSED,
+    LOOKUPS,
     SHAPE_ONLY,
     function_category,
     guess_group_category,
     module_category,
     module_param_names,
 )
-from tensorgami.importers.torch.overrides import Overrides
+from tensorgami.importers.torch.compiled import category_inside
 from tensorgami.importers.torch.recorder import OpRecord, Recorder
-from tensorgami.ir import Graph, GraphBuilder, ParamValue, Shape
+from tensorgami.ir import KEPT, Graph, GraphBuilder, NumberType, ParamValue, Shape
 from tensorgami.ir.activations import ActivationStore
+from tensorgami.ir.formula import JOINED, OPERANDS, TERNARY, WEIGHT, WRITES
 from tensorgami.vocabulary import EdgeKind, OpCategory
 
 Port = tuple[str, int]  # (node id, output index)
-
-
-@dataclass
-class ConversionReport:
-    unclassified: Counter[str] = field(default_factory=Counter)
-    fused: set[str] = field(default_factory=set)
-    recovered_views: int = 0
-    constants: int = 0
 
 
 def shape_of(t: torch.Tensor) -> Shape:
     return tuple(int(d) for d in t.shape)
 
 
+def type_of(t: torch.Tensor) -> NumberType:
+    if t.dtype is torch.bool:
+        return NumberType.BOOL
+    if t.is_complex():
+        return NumberType.COMPLEX
+    return NumberType.FLOAT if t.is_floating_point() or t.is_quantized else NumberType.INT
+
+
 def to_param(value: Any) -> ParamValue:
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
+    if isinstance(value, numbers.Real):
+        return int(value) if isinstance(value, numbers.Integral) else float(value)
     if isinstance(value, (tuple, list, torch.Size)):
         return tuple(to_param(v) for v in value)
     if isinstance(value, slice):  # as in code: x[:, 4:] → (":", "4:")
@@ -73,12 +79,12 @@ class GraphConverter:
         inputs: Sequence[tuple[str, torch.Tensor]],
         outputs: Sequence[tuple[str, torch.Tensor]],
         *,
-        name: str,
-        root_type: str,
+        classes: Sequence[str],
         metadata: dict[str, str],
-    ) -> tuple[Graph, ConversionReport]:
-        self._b = GraphBuilder(name, root_type=root_type, metadata=metadata)
-        self._report = ConversionReport()
+    ) -> tuple[Graph, TraceReport]:
+        """The graph of a model with these ``classes``, the most specific one first."""
+        self._b = GraphBuilder(classes[0], root_type=classes[0], metadata=metadata)
+        self._report = TraceReport()
         self._producer: dict[int, Port] = {}
         self._by_storage: dict[int, Port] = {}
         self._keep: list[torch.Tensor] = []  # ids stay unique while we hold the tensors
@@ -93,9 +99,10 @@ class GraphConverter:
                 call_index=g.call_index,
                 label=override.label or "",
                 category=override.category or guess_group_category(g.type_name),
+                open=override.leaf is False,
             )
         for label, tensor in inputs:
-            node = self._b.input(shape_of(tensor), label=label)
+            node = self._b.input(shape_of(tensor), label=label, type_=type_of(tensor))
             self._summarize(node, tensor, image=True)
             self._produce(tensor, (node, 0))
         for record in recorder.ops:
@@ -105,13 +112,19 @@ class GraphConverter:
             if port is not None:
                 node = self._b.output(port[0], port=port[1], label=label)
                 self._summarize(node, tensor)
-        return self._b.build(), self._report
+        self._report.unused = self._overrides.unused()
+        graph, whole = self._b.build(), self._overrides.lookup("", classes)
+        root = dataclasses.replace(graph.root, label=whole.label or "", category=whole.category)
+        groups = tuple(root if g.parent is None else g for g in graph.groups)
+        return dataclasses.replace(graph, groups=groups), self._report
 
     # ------------------------------------------------------------------ operations
 
     def _add_op(self, rec: OpRecord) -> None:
         if rec.op in FUSED:
             self._report.fused.add(rec.op)
+        if rec.compiled:
+            self._report.compiled.add(rec.op)
         shape_only = not rec.is_module and rec.op in SHAPE_ONLY
         sources: list[Port] = []
         if not shape_only:
@@ -128,6 +141,7 @@ class GraphConverter:
             call_index=rec.call_index,
             params=params,
             outputs=[shape_of(t) for t in rec.outputs],
+            types=[type_of(t) for t in rec.outputs],
             module=rec.module,
         )
         if self._capture and rec.summary is not None:
@@ -143,9 +157,11 @@ class GraphConverter:
         if rec.is_module:
             override = self._overrides.lookup(rec.module, rec.mro)
             category = override.category or module_category(rec.mro) or guess_group_category(rec.op)
+            if category is None and any(True for _ in rec.module_obj.children()):
+                category = category_inside(rec.module_obj)  # closed by the user, or compiled
             if category is None:
                 category = OpCategory.OTHER
-                self._report.unclassified[rec.op] += 1
+                self._report.unknown_modules[rec.op] += 1
             params = {
                 k: to_param(getattr(rec.module_obj, k))
                 for k in module_param_names(rec.mro)
@@ -153,19 +169,31 @@ class GraphConverter:
             }
             return category, override.label or "", params
         category, known = function_category(rec.op, tensor_inputs)
-        if not known:
-            self._report.unclassified[rec.op] += 1
+        if rec.op in LOOKUPS and tensor_inputs and rec.tensors[0]:
+            category = OpCategory.EMBEDDING
+        override = self._overrides.function(rec.called, rec.op)
+        if not known and override == Override():
+            self._report.unknown[rec.op] += 1
         params: dict[str, ParamValue] = {k: to_param(v) for k, v in rec.scalars.items()}
+        if override.category or override.label:
+            params[KEPT] = True
         if rec.weights:
             params["weights"] = rec.weights
-        return category, "", params
+        if rec.buffers:
+            params["buffers"] = rec.buffers
+        op = rec.op.rstrip("_")
+        in_order = op in JOINED or (op in ("max", "min") and len(rec.tensors) == 2)
+        if in_order or (op in WRITES | TERNARY and rec.weights):
+            # several tensors, some of them weights: what comes first?
+            params[OPERANDS] = tuple((WEIGHT, name) if name else None for name in rec.tensors)
+        return override.category or category, override.label or "", params
 
     # ------------------------------------------------------------------ data flow
 
     def _produce(self, tensor: torch.Tensor, port: Port) -> None:
         self._keep.append(tensor)
         self._producer[id(tensor)] = port
-        key = _storage_key(tensor)
+        key = storage_key(tensor)
         if key is not None:
             self._by_storage[key] = port
 
@@ -175,7 +203,7 @@ class GraphConverter:
         port = self._producer.get(id(tensor))
         if port is not None:
             return port
-        key = _storage_key(tensor)
+        key = storage_key(tensor)
         base = self._by_storage.get(key) if key is not None else None
         if base is not None:
             view = self._b.node(
@@ -184,14 +212,17 @@ class GraphConverter:
                 group=group,
                 params={"recovered": True},
                 outputs=[shape_of(tensor)],
+                types=[type_of(tensor)],
             )
             self._b.edge(base[0], view, source_port=base[1])
-            self._report.recovered_views += 1
         else:
             view = self._b.node(
-                "constant", category=OpCategory.TENSOR, group=group, outputs=[shape_of(tensor)]
+                "constant",
+                category=OpCategory.TENSOR,
+                group=group,
+                outputs=[shape_of(tensor)],
+                types=[type_of(tensor)],
             )
-            self._report.constants += 1
         self._summarize(view, tensor)
         self._produce(tensor, (view, 0))
         return view, 0
@@ -203,7 +234,7 @@ class GraphConverter:
                 self.activations[node] = summary
 
 
-def _storage_key(tensor: torch.Tensor) -> int | None:
+def storage_key(tensor: torch.Tensor) -> int | None:
     """Identity of the memory a tensor views; None for meta/sparse tensors."""
     try:
         ptr = tensor.untyped_storage().data_ptr()

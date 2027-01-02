@@ -26,6 +26,7 @@ from tensorgami.ir import (
     RepeatKind,
     Shape,
 )
+from tensorgami.transforms.arithmetic import WriteFormulas
 from tensorgami.transforms.recurrence import DetectRecurrence
 from tensorgami.vocabulary import EdgeKind, OpCategory
 
@@ -65,6 +66,7 @@ def cell_figure(graph: Graph) -> Graph | None:
         else:
             _CANONICAL[kind](b, gid, f"{node.op} cell · {sizes['x'][-1]} → {sizes['h'][-1]}", sizes)
     graph = DetectRecurrence().apply(graph)  # a module called step after step with state
+    graph = WriteFormulas().apply(graph)
     looped = {g for r in graph.repeats if r.kind is RepeatKind.TIME for g in r.groups}
 
     def recurrent(group) -> bool:

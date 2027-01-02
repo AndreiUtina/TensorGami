@@ -18,10 +18,12 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Callable, Iterable
+from itertools import pairwise
 
 from tensorgami.style.color import WHITE, Color
 from tensorgami.style.glyphs import TextRole
 from tensorgami.style.theme import Theme
+from tensorgami.vocabulary import is_registered
 
 DARK_BACKGROUND = Color.from_hex("#0d1117")  # GitHub's dark page, as the logo banner
 
@@ -38,16 +40,7 @@ _ON_BACKGROUND = {
 
 def _visible(color: Color, background: Color, ratio: float) -> Color:
     """``color`` mixed with as little white as reaches ``ratio`` against ``background``."""
-    if color.contrast_ratio(background) >= ratio:
-        return color
-    low, high = 0.0, 1.0
-    for _ in range(20):  # bisection: deterministic, well below a 1/255 step
-        mid = (low + high) / 2
-        if color.mix(WHITE, mid).contrast_ratio(background) >= ratio:
-            high = mid
-        else:
-            low = mid
-    return color.mix(WHITE, high)
+    return color.mixed_until(WHITE, lambda c: c.contrast_ratio(background) >= ratio)
 
 
 def dark(theme: Theme) -> Theme:
@@ -106,11 +99,20 @@ def greyscale(theme: Theme) -> Theme:
         (c for c, s in theme.nodes.items() if s.fill.chroma >= 10),
         key=lambda c: (theme.nodes[c].fill.relative_luminance, c.value),
     )
+    added = [c for c in coloured if is_registered(c)]
+    coloured = [c for c in coloured if c not in added]
     if len(coloured) > 1:
         top = max(nodes[c].fill.r for c in coloured)
         darkest = 150  # still ≥ 4.5 : 1 under near-black text
-        for k, c in enumerate(coloured):
-            level = round(darkest + (top - darkest) * k / (len(coloured) - 1))
+        levels = [
+            round(darkest + (top - darkest) * k / (len(coloured) - 1)) for k in range(len(coloured))
+        ]
+        for c, level in zip(coloured, levels, strict=True):
+            nodes[c] = dataclasses.replace(nodes[c], fill=Color(level, level, level))
+        for c in added:  # the others keep their greys: it goes where two are furthest apart
+            levels.sort()
+            level = sum(max(pairwise(levels), key=lambda two: two[1] - two[0])) // 2
+            levels.append(level)
             nodes[c] = dataclasses.replace(nodes[c], fill=Color(level, level, level))
     fonts = {r: dataclasses.replace(f, color=_grey(f.color)) for r, f in theme.fonts.items()}
     detail = fonts[TextRole.DETAIL]  # the detail line sits on the darkest fill too

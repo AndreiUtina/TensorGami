@@ -1,5 +1,5 @@
 """Is a figure with a loop folded ×N true? Compares it with the graph before the fold, pass by
-pass, and shares no code with what folds."""
+pass, and with the figure that draws every copy. Shares no code with what folds."""
 
 from __future__ import annotations
 
@@ -8,14 +8,16 @@ from collections import defaultdict
 from itertools import pairwise
 
 from tensorgami.ir import Graph, Group, Node, RepeatKind
-from tensorgami.transforms import FoldLoops, pipeline_for
-from tensorgami.vocabulary import EdgeKind
+from tensorgami.layout.labels import Labeler
+from tensorgami.transforms import FoldLoops, pipeline_for, simplify
+from tensorgami.vocabulary import EdgeKind, OpCategory
 
 Reads = list[tuple]  # what a box reads, input by input: (where, which box, output, what kind, …)
 
 
 def check_loops(traced: Graph) -> list[Group]:
-    """Folds the loops of a network one by one, and checks each. Returns their frames."""
+    """Folds the loops of a network one by one, and checks each. Returns their frames, also for a
+    layer that is called again and again, which needs none in the figure."""
     found = []
     graph = traced
     for transform in pipeline_for("layers").transforms:
@@ -26,9 +28,49 @@ def check_loops(traced: Graph) -> list[Group]:
     return found
 
 
+def check_copies(traced: Graph) -> None:
+    """Drawn in full, every copy of a layer or module in a frame is one box as well, and says the
+    same. (Or more: an activation joins the last copy, if only that hands on nothing else.)"""
+    shown, full = simplify(traced), simplify(traced, fold_layers=False, fold_time=False)
+    says = {box.id: _says(box) for box in full.nodes}
+    joins = {OpCategory.ACTIVATION, OpCategory.REGULARIZATION}
+    for box in shown.nodes:
+        for copy in _copies(shown, box) if box.module and box.category not in joins else ():
+            assert copy in says, f"{copy} has no box, and {box.id} has one"
+            assert says[copy].startswith(_says(box)), f"{copy}: {says[copy]}, not {_says(box)}"
+
+
+def _copies(shown: Graph, box: Node) -> list[str]:
+    """What a box stands for, in every pass of every frame around it, or of the closest."""
+    closed, name = box.id.startswith("<"), box.id.strip("<>")
+    for frame in (shown.group(box.group), *shown.ancestors(box.group)):
+        first, *_ = frame.folded or ((),)
+        if name in first:
+            names = [ids[first.index(name)] for ids in frame.folded]
+            return [f"<{name}>" if closed else name for name in names]
+    return [box.id]
+
+
+def _says(box: Node) -> str:
+    """Its two lines, but for the numbers, and how often it runs."""
+    text = Labeler().describe(box)
+    steps = [step for step in text.detail.split(", ") if not step.endswith(" steps")]
+    return re.sub(r"\d+", "#", f"{text.label}, {', '.join(steps)}")
+
+
+def _frame(before: Graph, after: Graph) -> Group:
+    """What stands for several passes after one more loop is folded."""
+    known = {x.id: x.count for x in (*before.groups, *before.nodes)}
+    (new,) = [x for x in (*after.groups, *after.nodes) if x.count > known.get(x.id, 1)]
+    if isinstance(new, Group):
+        return new
+    calls = [n.id for n in before.nodes if n.module == new.module and not after.has_node(n.id)]
+    folded = tuple((n,) for n in (new.id, *calls))
+    return Group(new.id, new.op, new.group, count=new.count, repeat=RepeatKind.TIME, folded=folded)
+
+
 def _check(before: Graph, after: Graph) -> Group:
-    known = {g.id: g.count for g in before.groups}
-    (block,) = [g for g in after.groups if g.count > known.get(g.id, 1)]
+    block = _frame(before, after)
     name = f"{block.id} ×{block.count} ({block.repeat})"
     passes = [[i for i in ids if before.has_node(i)] for ids in block.folded]
     at = {n: (k, place) for k, ids in enumerate(passes) for place, n in enumerate(ids)}

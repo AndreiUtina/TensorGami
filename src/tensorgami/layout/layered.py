@@ -71,6 +71,7 @@ from tensorgami.style import Shape, TextLayout, TextRole, Theme
 from tensorgami.vocabulary import CONTAINERS, EdgeKind, OpCategory
 
 GRID = 8.0
+CIRCLE = 24.0  # how wide a merge circle is
 DUMMY_CROSS = 6.0
 PORT_GAP = 20.0
 TURN = 14.0  # beside a row: from its last box to the first wire that turns into the next one
@@ -84,7 +85,7 @@ FAR = 1e5  # beyond everything
 #: grid); registered by the modules that define them, framed only if the class says so
 BLOCK_LAYOUTS: dict[str, type] = {}
 
-#: too small for a row of their own: input and output pills, merge circles
+#: too small for a row of their own, like every circle: input and output pills, merges
 SMALL = frozenset({OpCategory.IO, OpCategory.MERGE})
 
 FC = tuple[float, float]  # (flow, cross)
@@ -216,10 +217,7 @@ class _Run:
         self.joined = self._same_ends()
         self.outputs = Counter(node for node, _ in set(self.joined.values()))
         self.exits: dict[int, float] = {}  # edge → how far from the middle of its side it leaves
-        self.texts: dict[str, NodeText] = {n.id: labeler.describe(n) for n in graph.nodes}
-        for n in graph.nodes:  # a tensor volume is named, and shows its shape below
-            if VOLUME in n.params:
-                self.texts[n.id] = NodeText(self.texts[n.id].label, volume_label(n.params[VOLUME]))
+        self.texts: dict[str, NodeText] = {n.id: self._describe(n) for n in graph.nodes}
         self.sizes = self._uniform({n.id: self._node_size(n.id) for n in graph.nodes})
         self.loops: dict[str, list[int]] = defaultdict(list)
         for i, e in enumerate(graph.edges):
@@ -317,6 +315,17 @@ class _Run:
     def xy(self, f: float, c: float) -> tuple[float, float]:
         return (f, c) if self.lr else (c, f)
 
+    def _describe(self, node: GraphNode) -> NodeText:
+        """What a box says. A tensor volume is named, and shows its shape below. A circle of a
+        category that somebody added shows that one's symbol, with the operation's name beside
+        it."""
+        text, style = self.labeler.describe(node), self.theme.node_style(node.category)
+        if VOLUME in node.params:
+            return NodeText(text.label, volume_label(node.params[VOLUME]))
+        if style.shape is Shape.CIRCLE and style.symbol:
+            return NodeText(style.symbol, ", ".join(filter(None, (text.label, text.detail))))
+        return text
+
     def _shape(self, node_id: str) -> Shape:
         return self.theme.node_style(self.g.node(node_id).category).shape
 
@@ -362,11 +371,11 @@ class _Run:
             return self._volume_size(node, text)
         if shape is Shape.CIRCLE:  # a note (e.g. a folded ReLU) sits above the circle, or
             if not text.detail:  # beside it in a top → bottom flow, where wires come from above
-                return 24.0, 24.0
-            if self.lr:
-                return 24.0, 48.0
+                return CIRCLE, CIRCLE
             note = self.measurer.width(text.detail, self.theme.font(TextRole.DETAIL))
-            return _ceil(24 + 2 * (note + 6)), 24.0
+            if self.lr:  # it may reach over the arrows, but not to the lines that turn there
+                return max(CIRCLE, _ceil(note - 16)), 2 * CIRCLE
+            return _ceil(CIRCLE + 2 * (note + 6)), CIRCLE
         boxes, arrangement = self.boxes, self.text_of(node_id)
         label_w = self.measurer.width(text.label, self.theme.node_font(node.category))
         detail_w = (
@@ -663,6 +672,7 @@ class _Run:
                     text.detail,
                     text=self.text_of(node.id),
                     copies=self.piles.get(node.id, 1),
+                    circle=CIRCLE if self._shape(node.id) is Shape.CIRCLE else None,
                 )
             )
 
@@ -725,8 +735,8 @@ class _Run:
         return scene
 
     def _place_notes(self, nodes: list[Node], edges: list[Edge]) -> list[Node]:
-        """A merge circle's note goes on a side no wire uses: above or below a tall box,
-        right or left of a wide one (the layout sized the box for one of the two)."""
+        """A merge circle's note goes on a side no wire uses: above or below in a figure that
+        reads from left to right, else right or left (the layout sized the box for that)."""
         used: dict[str, set[Side]] = defaultdict(set)
         for e in edges:
             if isinstance(e.source, str) and e.exit:
@@ -735,9 +745,8 @@ class _Run:
                 used[e.target].add(e.entry)
         placed = []
         for n in nodes:
-            circle = self.theme.node_style(n.category).shape is Shape.CIRCLE
-            if circle and n.detail and n.box.w != n.box.h:
-                options = (Side.RIGHT, Side.LEFT) if n.box.w > n.box.h else (Side.TOP, Side.BOTTOM)
+            if n.circle and n.detail:
+                options = (Side.TOP, Side.BOTTOM) if self.lr else (Side.RIGHT, Side.LEFT)
                 free = [s for s in options if s not in used[n.id]]
                 n = dataclasses.replace(n, note_side=(free or options)[0])
             placed.append(n)
@@ -1163,7 +1172,8 @@ class _Level:
     def _is_small(self, item: _Item) -> bool:
         if item.node is None:
             return item.dummy
-        return self.run.g.node(item.node).category in SMALL
+        circle = self.run._shape(item.node) is Shape.CIRCLE
+        return circle or self.run.g.node(item.node).category in SMALL
 
     def _pairs(self) -> list[tuple[int, str, str]]:
         """Every link routed at this level: internal edges and port connections."""

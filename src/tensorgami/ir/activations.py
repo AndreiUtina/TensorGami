@@ -5,6 +5,7 @@ those captured while the model ran (an :class:`ActivationStore` per model):
 
 * a box that stands for one operation keeps its traced id; it shows the output of the last
   operation folded into it (a convolution with its ReLU shows the maps after the ReLU);
+* a box of arithmetic (``x / √mean(x²)``) shows what its last operation puts out;
 * a collapsed module (``<encoder>``) shows that module call's output;
 * inside a block folded ×N, pass *k* shows the *k*-th copy's output (``layers.1``, or the
   second call of a recurrent cell); of copies side by side (experts), the first one's shows;
@@ -18,7 +19,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from tensorgami.activations import Activation
-from tensorgami.ir.model import ROLE, Graph, Group, Node, RepeatKind
+from tensorgami.ir.model import ROLE, RUN, Graph, Group, Node, RepeatKind
 from tensorgami.vocabulary import EdgeKind
 
 
@@ -60,9 +61,10 @@ class _Resolver:
         #: model name → the trace ids drawn as boxes, in any pass
         self.drawn: dict[str, set[str]] = {}
         for node in shown.nodes:
-            for node_id in self._passes(node):
-                if (local := self._local(node_id)) is not None:
-                    self.drawn.setdefault(local[0], set()).add(local[1])
+            for one in (node.id, *node.params.get(RUN, ())):
+                for node_id in self._passes(node, one):
+                    if (local := self._local(node_id)) is not None:
+                        self.drawn.setdefault(local[0], set()).add(local[1])
 
     def _local(self, node_id: str) -> tuple[str, str] | None:
         """(model name, the id in that model's trace) of a box."""
@@ -79,21 +81,22 @@ class _Resolver:
         role = node.params.get(ROLE)
         if role in ("in", "out"):
             return self._step(node_id, role)
-        found = [self._output(other) for other in self._passes(node)]
+        found = [self._output(other) for other in self._passes(node, node_id)]
         if any(a is None for a in found):
             found = [found[0]] * len(found)
         return tuple(a for a in found if a is not None)
 
-    def _passes(self, node: Node) -> list[str]:
-        """A box, and what stands in its place in each later pass of the block around it."""
+    def _passes(self, node: Node, name: str) -> list[str]:
+        """An operation in a box, or the whole box, by ``name``, and what stands in its place in
+        each later pass of the block around it."""
         block = played(self.shown, node)
         if block is not None and block.folded:
-            first, name = block.folded[0], node.id
+            first = block.folded[0]
             if name in first:
                 return [ids[first.index(name)] for ids in block.folded]
             if name[1:-1] in first:  # a module drawn as one box since
                 return [f"<{ids[first.index(name[1:-1])]}>" for ids in block.folded]
-        return [node.id]
+        return [name]
 
     def _output(self, node_id: str) -> Activation | None:
         """What a box of the trace, or a module drawn as one (``<encoder>``), puts out."""

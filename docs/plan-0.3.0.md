@@ -12,8 +12,8 @@ Status: ✅ done · 🔶 waiting on user · ⬜ not started (as in the [roadmap]
 | 2 | [One track per tensor](#2-one-track-per-tensor) | visual quality, complex networks | L | ✅ |
 | 3 | [Fit any network on the page](#3-fit-any-network-on-the-page) | complex networks, visual quality | L | ✅ |
 | 4 | [Fold parallel branches and loops](#4-fold-parallel-branches-and-loops) | complex networks | M | ✅ |
-| 5 | [Hide the bookkeeping](#5-hide-the-bookkeeping) | complex and unusual networks | M | ⬜ |
-| 6 | [Open the vocabulary](#6-open-the-vocabulary) | unusual networks | M | ⬜ |
+| 5 | [Hide the bookkeeping](#5-hide-the-bookkeeping) | complex and unusual networks | L | ✅ |
+| 6 | [Open the vocabulary](#6-open-the-vocabulary) | unusual networks | M | ✅ |
 | 7 | [Shared weights, 1-D and 3-D volumes](#7-shared-weights-1-d-and-3-d-volumes) | unusual networks | M | ⬜ |
 | 8 | [Sharper drawing](#8-sharper-drawing) | visual quality | M | ⬜ |
 | 9 | [Plot style](#9-plot-style) | plots | M | ⬜ |
@@ -147,30 +147,64 @@ skips those 14.
 
 ### 5. Hide the bookkeeping
 
-- **Today:** shape, mask and position arithmetic is drawn like layers. "Other operation" makes up 8
-  of 27 boxes in NeRF, 11 of 29 in LLaMA and 17 of 44 in Mixtral. A custom RMSNorm appears as `pow`,
-  `mean`, `rsqrt`, and a sparse mixture shows how it finds the tokens for each expert (`eq`,
+- **Before:** shape, mask and position arithmetic was drawn like layers. "Other operation" made up 8
+  of 27 boxes in NeRF, 11 of 29 in LLaMA and 17 of 44 in Mixtral. A custom RMSNorm appeared as `pow`,
+  `mean`, `rsqrt`, and a sparse mixture showed how it finds the tokens for each expert (`eq`,
   `nonzero`, `getitem`).
-- **Change:** a run of arithmetic without weights becomes one box, and so does a custom
-  normalisation module. `level="operators"` still shows everything. Dead branches are dropped since
-  package 4, but not in a model that returns a dataclass: its outputs get no box yet, so the whole
-  network would count as one.
-- **Files:** `transforms/collapse.py`, a new transform, `importers/torch/`
-- **Done when:** together with 6, no test network has more than 20 % "Other operation" boxes (8 do
-  today), and outputs inside a dataclass have their boxes.
+- **Change:** a run of arithmetic is one box that says what it computes, such as `x / √mean(x²)`. A
+  module of the user's own without layers is one box with its name. Masks, indices and constants take
+  no boxes: the wires lead past them. `level="operators"` still shows everything. What a model takes
+  or returns inside a data class, a distribution or another object has its boxes.
+- **Found on the way, and fixed too:**
+  - The order of the operands was not recorded: `1 − x` was labelled `− 1`, and `2 ** x` like `x ** 2`.
+  - Some operations were not drawn at all: a lookup in a table of the model (`self.table[ids]`), a
+    conversion that rounds (`x.to(torch.int)`), an activation after a crop.
+  - Every other entry, `x[:, :, ::2]`, was called a crop, and `x.expand_as(y)` had a wire from `y`.
+  - In PNG and PDF, a symbol that the font does not have came out as `¤` in a label with an index.
+- **Files:** new `ir/formula.py`, `transforms/arithmetic.py`, `transforms/bookkeeping.py` and
+  `importers/torch/nested.py`; `ir/`, `importers/torch/`, `transforms/` (mostly `cleanup.py`,
+  `levels.py`, `loops.py`), `layout/` (`labels.py`, `layered.py`), `render/mpl.py`
+- **Result:** the test networks have 29 "Other operation" boxes instead of 104, and 1,340 boxes
+  instead of 1,448: LLaMA 15 instead of 29, Mixtral 23 instead of 44, CLIP 42 instead of 59. Two
+  networks are left with more than 20 % (it was 8), the graph network and FNO; package 6 gives their
+  operations names. In the gallery, the VAE, the VAE with its losses and the mixture of experts change
+  in every style. Two checks that share no code with the rest keep the figures true: one compares
+  boxes and wires with the whole trace, the other computes a network's outputs from nothing but the
+  texts in its figure. Both also run on programs made up at random.
 - **Commit:** `hide bookkeeping operations`
 
 ### 6. Open the vocabulary
 
-- **Today:** `overrides` works for modules only, although the warning about unknown operations
-  recommends it for functions too. New categories are rejected, FFT and graph operations have no
-  name of their own, and a TorchScript submodule stops the drawing with an error.
-- **Change:** one call registers an operation or a category with its colour and shape; overrides
-  work for functions; FFT, graph and sparse operations join the catalogue; a TorchScript submodule
-  is drawn as one closed box; `tg.draw(graph)` accepts a graph built or edited by hand.
-- **Files:** `vocabulary.py`, `importers/torch/`, `style/`, `api/draw.py`, a decision record
-- **Done when:** the graph network and FNO have no "Other operation" box, and an example adds a
-  "message passing" category without touching Tensorgami's code.
+- **Before:** `overrides` worked for modules only, although the warning about unknown operations
+  recommended it for functions too. New categories were rejected, FFT and graph operations had no
+  name of their own, and a TorchScript submodule stopped the drawing with an error. Entries that the
+  data picks were called `getitem`, as in the code, and `max` over all points was no pooling.
+- **Change:** `tg.register_category` adds a category with its colour and shape, for every style and
+  the legend. `tg.register_operation` says what a function or a module is, and `overrides` says it for
+  one figure; `"leaf": False` opens a module that would be one box. Functions go by what they do:
+  "Select", "Aggregate | sum", "Max pooling", "FFT | 2D". A part that TorchScript compiled is one
+  closed box, and `tg.draw(graph)` takes a graph built or edited by hand.
+- **Found on the way, and fixed too:**
+  - Models from `torch.compile` and `torch.export` could not be drawn.
+  - Blocks that begin with their activation were drawn as if it came after the convolution.
+  - What follows the last call of a layer that runs several times, such as a `tanh` after a loop
+    over a cell, was not drawn.
+  - Some folded loops said something else than the network computes: states that reach back two
+    steps, `h − previous h`, two tensors that change places, sums that begin with a constant, results
+    of two steps that one box treats differently, and loops inside loops.
+  - Inner loops of a module that is itself called in a loop were drawn in full. Where a loop does
+    nothing but call one layer, each write of a result (`out[:, t] = h`), and each `cat` to a tensor
+    that grows, had a box of its own.
+- **Files:** new `importers/overrides.py`, `importers/report.py`, `importers/torch/compiled.py`,
+  `ir/names.py`, `style/categories.py`, `transforms/naming.py` and `transforms/writes.py`;
+  `vocabulary.py`, `importers/torch/`, `ir/`, `style/`, `transforms/`, `api/draw.py`,
+  [ADR-0009](adr/0009-open-vocabulary.md)
+- **Result:** the graph network and FNO have no "Other operation" box, and the 30 test networks have 16
+  of them instead of 29, among 1,339 boxes. `examples/graph_network.py` adds "message passing" in two
+  calls. A layer called 10 times whose results are written into a tensor takes 2 boxes instead of 11. In
+  the gallery, FNO changes in every style, and the graph network joins twice: as it is, and with its
+  layers opened. A third check computes a network's outputs from the texts of a figure with folded
+  loops, also loops in loops; it runs on 54,000 loops made up at random.
 - **Commit:** `open the vocabulary to new operations and categories`
 
 ### 7. Shared weights, 1-D and 3-D volumes
@@ -194,10 +228,12 @@ skips those 14.
   of 75 figures). A tensor with several targets is painted once for each, so the way they share looks
   bolder. In vertical figures the wire into a frame often passes behind its title or its badge. Pill
   ends are true arcs in SVG but not in PNG and PDF. PDFs embed Type 3 fonts, which some paper
-  submission systems reject.
+  submission systems reject. In a scaled sum, only a note beside the `+` says which of the wires has
+  the scale.
 - **Change:** patches match their frame, spare arrowheads and lie under the boxes; neighbours line
   up, so that the wire between them is straight; bends are rounded, by an amount each style sets; a
-  tensor is painted once; PNG and PDF use true arcs; PDFs embed TrueType fonts.
+  tensor is painted once; a scale stands on its wire; PNG and PDF use true arcs; PDFs embed TrueType
+  fonts.
 - **Files:** `layout/layered.py`, `render/edges.py`, `render/mpl.py`, `render/svg.py`,
   `api/figure.py`, the style files
 - **Done when:** no patch touches an arrowhead, no wire makes a step of less than 8 px, corners

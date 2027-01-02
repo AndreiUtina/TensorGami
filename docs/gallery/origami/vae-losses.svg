@@ -132,13 +132,12 @@
       <text x="194" y="398.38" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" transform="rotate(-90 194 394)" fill="#262a31">log σ²</text>
       <text x="195.05" y="261.12" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" transform="rotate(-90 195.05 257.8)" text-anchor="end" fill="#4b5563">64→16</text>
     </g>
-    <g class="tg-node tg-other" data-id="n5">
-      <polygon points="284,243.5 310,248 310,406 284,406" fill="#f7f7f4"/>
-      <polygon points="284,238 310,238 310,248 284,243.5" fill="#e3e3e0"/>
-      <polyline points="284,243.5 310,248" fill="none" stroke="#acb0b6" stroke-width="0.64" stroke-linejoin="round"/>
-      <rect x="284" y="238" width="26" height="168" fill="none" stroke="#80858e" stroke-width="0.8" stroke-linejoin="round"/>
-      <text x="297" y="398.38" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" transform="rotate(-90 297 394)" fill="#262a31">× 0.5</text>
-      <text x="298.05" y="261.12" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9.5" transform="rotate(-90 298.05 257.8)" text-anchor="end" fill="#4b5563">exp</text>
+    <g class="tg-node tg-activation" data-id="n6">
+      <polygon points="284,243.5 310,248 310,406 284,406" fill="#f6cfe2" fill-opacity="0.92"/>
+      <polygon points="284,238 310,238 310,248 284,243.5" fill="#e2bed0" fill-opacity="0.92"/>
+      <polyline points="284,243.5 310,248" fill="none" stroke="#cc8ba2" stroke-width="0.64" stroke-linejoin="round"/>
+      <rect x="284" y="238" width="26" height="168" fill="none" stroke="#b04c70" stroke-width="0.8" stroke-linejoin="round"/>
+      <text x="297" y="398.38" font-family="'Source Serif 4', 'Source Serif Pro', 'Georgia', 'Libertinus Serif', 'DejaVu Serif', serif" font-size="12.5" transform="rotate(-90 297 394)" fill="#262a31">exp(0.5·x)</text>
     </g>
     <g class="tg-node tg-stochastic" data-id="n7">
       <rect x="257" y="426" width="80" height="22" rx="11" fill="#fbeefc" fill-opacity="0.92" stroke="#9c4aa3" stroke-width="0.8" stroke-linejoin="round" stroke-dasharray="3 2"/>
@@ -203,11 +202,11 @@
       <polyline points="16,728.93 46,731.33" fill="none" stroke="#a592d1" stroke-width="0.64" stroke-linejoin="round"/>
       <rect x="16" y="726" width="30" height="16" fill="none" stroke="#7458b8" stroke-width="0.8" stroke-linejoin="round"/>
     </g>
-    <g class="tg-node tg-other" data-id="legend:2:other">
-      <polygon points="16,752.93 46,755.33 46,766 16,766" fill="#f7f7f4"/>
-      <polygon points="16,750 46,750 46,755.33 16,752.93" fill="#e3e3e0"/>
-      <polyline points="16,752.93 46,755.33" fill="none" stroke="#acb0b6" stroke-width="0.64" stroke-linejoin="round"/>
-      <rect x="16" y="750" width="30" height="16" fill="none" stroke="#80858e" stroke-width="0.8" stroke-linejoin="round"/>
+    <g class="tg-node tg-activation" data-id="legend:2:activation">
+      <polygon points="16,752.93 46,755.33 46,766 16,766" fill="#f6cfe2" fill-opacity="0.92"/>
+      <polygon points="16,750 46,750 46,755.33 16,752.93" fill="#e2bed0" fill-opacity="0.92"/>
+      <polyline points="16,752.93 46,755.33" fill="none" stroke="#cc8ba2" stroke-width="0.64" stroke-linejoin="round"/>
+      <rect x="16" y="750" width="30" height="16" fill="none" stroke="#b04c70" stroke-width="0.8" stroke-linejoin="round"/>
     </g>
     <g class="tg-node tg-stochastic" data-id="legend:3:stochastic">
       <rect x="211" y="702" width="30" height="16" rx="8" fill="#fbeefc" fill-opacity="0.92" stroke="#9c4aa3" stroke-width="0.8" stroke-linejoin="round" stroke-dasharray="3 2"/>
@@ -240,7 +239,7 @@
     <text x="564.5" y="248.34" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="9" transform="rotate(-90 564.5 245.19)" text-anchor="middle" fill="#5b616b">784</text>
     <text x="54" y="713.5" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#374151">Input / output</text>
     <text x="54" y="737.5" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#374151">Linear / dense</text>
-    <text x="54" y="761.5" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#374151">Other operation</text>
+    <text x="54" y="761.5" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#374151">Activation</text>
     <text x="249" y="713.5" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#374151">Sampling / noise</text>
     <text x="249" y="737.5" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#374151">Merge (add, concat, multiply)</text>
     <text x="249" y="761.5" font-family="'Avenir Next', 'Helvetica Neue', 'Helvetica', 'Arial', 'DejaVu Sans', sans-serif" font-size="10" fill="#374151">Loss / objective</text>

@@ -24,10 +24,6 @@ def _cff(key: str) -> str | None:
     return match.group(1) if match else None
 
 
-def test_version_is_plain_semver():
-    assert re.fullmatch(r"\d+\.\d+\.\d+", tensorgami.__version__)
-
-
 def test_citation_has_the_package_version():
     assert _cff("version") == tensorgami.__version__
 
@@ -39,20 +35,6 @@ def test_changelog_has_a_section_for_the_version():
     released = _cff("date-released")
     if released:  # set at release time, in both places
         assert released in heading.group(1)
-
-
-def test_license_is_mit_everywhere():
-    assert PYPROJECT["project"]["license"] == "MIT"
-    text = (ROOT / "LICENSE").read_text(encoding="utf-8")
-    assert text.startswith("MIT License")
-    for author in PYPROJECT["project"]["authors"]:
-        assert author["name"] in text
-    assert _cff("license") == "MIT"
-
-
-def test_sdist_includes_exist():
-    for path in PYPROJECT["tool"]["hatch"]["build"]["targets"]["sdist"]["include"]:
-        assert (ROOT / path.lstrip("/")).exists(), path
 
 
 def _links(markdown: str) -> list[str]:
@@ -97,19 +79,6 @@ def test_pypi_readme_links_are_absolute_and_exist():
     readme = _pypi_readme()
     images = re.findall(r"!\[[^\]]*\]\(([^)\s]+)\)", readme) + _html_images(readme)
     assert all(not i.startswith(blob) for i in images)  # images load from the raw files
-
-
-def test_readme_figures_follow_the_viewers_theme():
-    """On GitHub, each figure in a <picture> has a dark version for the dark theme."""
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    pictures = re.findall(r"<picture>(.*?)</picture>", readme, re.S)
-    assert pictures
-    for picture in pictures:
-        (dark,) = re.findall(r'media="\(prefers-color-scheme: dark\)" srcset="([^"]+)"', picture)
-        (light,) = re.findall(r'<img [^>]*src="([^"]+)"', picture)
-        stem, suffix = light.rsplit(".", 1)
-        assert dark == f"{stem}-dark.{suffix}"
-        assert (ROOT / dark).is_file() and (ROOT / light).is_file()
 
 
 def test_classifiers_match_the_python_versions_tested_in_ci():

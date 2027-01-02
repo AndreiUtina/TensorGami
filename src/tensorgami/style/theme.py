@@ -52,7 +52,13 @@ class Theme:
         return self.fonts[role]
 
     def node_style(self, category: OpCategory) -> NodeStyle:
-        return self.nodes[category]
+        try:
+            return self.nodes[category]
+        except KeyError:
+            raise ThemeError(
+                f"theme '{self.name}' has no look for '{category}', which was added after the "
+                "theme was loaded: pass it through tensorgami.style.load_style(theme)"
+            ) from None
 
     def edge_style(self, kind: EdgeKind) -> EdgeStyle:
         return self.edges[kind]
@@ -62,7 +68,7 @@ class Theme:
         font = self.fonts[role]
         if role is TextRole.DETAIL:
             return font
-        return replace(font, color=self.nodes[category].text)
+        return replace(font, color=self.node_style(category).text)
 
     def outside_font(self, category: OpCategory, role: TextRole = TextRole.LABEL) -> Font:
         """Font for a node's text drawn beside it, on the background (a volume's name and

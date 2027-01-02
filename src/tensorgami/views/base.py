@@ -21,5 +21,5 @@ class View(Protocol):
     name: str
 
     def draw(
-        self, graph: Graph, theme: Theme, *, level: Level | Depth, options: LayoutOptions
+        self, graph: Graph, theme: Theme, *, level: Level | Depth | None, options: LayoutOptions
     ) -> tuple[Graph, Scene]: ...

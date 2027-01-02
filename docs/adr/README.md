@@ -14,6 +14,7 @@ that *supersedes* the old one.
 | [0006](0006-dependencies-and-compatibility.md) | Runtime deps: matplotlib only; Python ≥ 3.11; torch ≥ 2.2 not installed by us | Accepted |
 | [0007](0007-public-api.md) | `tg.draw(model, example_input, …)` returns a `tg.Figure` | Accepted |
 | [0008](0008-named-styles.md) | Named styles (`default`, later `origami`) selected with `style=` | Accepted |
+| [0009](0009-open-vocabulary.md) | Operations and categories are added by registration, with one colour for every style | Accepted |
 
 The overall picture is in [architecture.md](../architecture.md).
 

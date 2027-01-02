@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 
 _HEX = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
@@ -61,6 +62,19 @@ class Color:
 
     def darken(self, amount: float) -> Color:
         return self.mix(BLACK, amount)
+
+    def mixed_until(self, other: Color, enough: Callable[[Color], bool]) -> Color:
+        """Itself, with as little of ``other`` as is ``enough``."""
+        if enough(self):
+            return self
+        low, high = 0.0, 1.0
+        for _ in range(20):  # bisection: deterministic, well below a 1/255 step
+            mid = (low + high) / 2
+            if enough(self.mix(other, mid)):
+                high = mid
+            else:
+                low = mid
+        return self.mix(other, high)
 
     # ------------------------------------------------------------------ perception
 

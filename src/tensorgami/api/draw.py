@@ -1,4 +1,4 @@
-"""``tg.draw``: from a loaded model to a figure in one call (ADR-0007, ADR-0008)."""
+"""``tg.draw``: from a loaded model, or a graph, to a figure in one call (ADR-0007, ADR-0008)."""
 
 from __future__ import annotations
 
@@ -12,10 +12,11 @@ from typing import TYPE_CHECKING, Any
 from tensorgami.api.annotations import Annotation, Input, Loss, Note
 from tensorgami.api.figure import Figure
 from tensorgami.api.fit import AUTO, Drawn, check_fit, document, fit_to_page, fit_to_screen
-from tensorgami.ir import Graph
+from tensorgami.importers.report import TraceReport, warn
+from tensorgami.ir import Graph, GraphValidator
 from tensorgami.ir.activations import ActivationStore, resolve
 from tensorgami.layout import LayoutOptions
-from tensorgami.style import DEFAULT_STYLE, Theme, load_style
+from tensorgami.style import DEFAULT_STYLE, Theme, load_style, lookalikes
 from tensorgami.transforms import Depth, Level
 from tensorgami.transforms.annotate import add_input, add_loss, add_note, compose, link
 from tensorgami.views import get_view
@@ -41,13 +42,14 @@ _PARAMETERS = (
     *LAYOUT_OPTIONS,
 )
 _RENAMED = {"theme": "style"}  # the name sketched in ADR-0007, before ADR-0008
+AS_BUILT = "as built"  # the level of a graph that is drawn box by box
 
 
 def draw(
-    model: nn.Module | Mapping[str, nn.Module],
-    example_input: Any,
+    model: nn.Module | Graph | Mapping[str, nn.Module | Graph],
+    example_input: Any = None,
     *,
-    level: int | str | Depth = Level.LAYERS,
+    level: int | str | Depth | None = None,
     view: str = "auto",
     style: str | Path | Theme = DEFAULT_STYLE,
     variant: str | Sequence[str] | None = None,
@@ -62,19 +64,24 @@ def draw(
     activations: bool = False,
     **layout_options: Any,
 ) -> Figure:
-    """Draw ``model`` as it runs on ``example_input``.
+    """Draw ``model`` as it runs on ``example_input``, or a graph as it was built.
 
     The model runs once, without gradients and in eval mode; its weights, training flags and
     the caller's random state are left as they were. Nothing is written to disk: the figure
     shows inline in Jupyter and is saved only on request, ``fig.save("model.png", dpi=300)``.
 
     Args:
-        model: a loaded ``torch.nn.Module``, on any device (the input is moved to it).
+        model: a loaded ``torch.nn.Module``, on any device (the input is moved to it), or a
+            program from ``torch.export``. Or a :class:`~tensorgami.ir.Graph`: one that you
+            built (:class:`~tensorgami.ir.GraphBuilder`), the trace of a model
+            (:func:`tensorgami.importers.torch.trace`), or ``fig.graph``, also edited.
         example_input: what the model is called with: a tensor, a tuple of positional
-            arguments, or a dict of keyword arguments. Include the batch dimension.
+            arguments, or a dict of keyword arguments. Include the batch dimension. (A graph
+            needs none.)
         level: the detail, by number or name: 0 ``"system"`` (one box), 1 ``"stages"`` (the
             model's direct sub-modules), 2 ``"layers"`` (default), 3 ``"operators"``
-            (everything traced), 4 ``"cells"``. Between stages and layers, ``"depth 3"`` draws
+            (everything traced), 4 ``"cells"``. A graph is drawn as it was built unless a level is
+            given: a box for every node. Between stages and layers, ``"depth 3"`` draws
             every module three levels deep as one box. ``"auto"`` shows as much as is easy to
             read where the figure goes: with box names of at least 7 pt at a given ``width``,
             10 pt on a slide, or else in a figure that fits the screen. For that it closes the
@@ -104,8 +111,12 @@ def draw(
             fit it with the style's text size (box names 9 pt), shrunk only if nothing fits,
             and saved exactly that wide, so LaTeX's ``\\includegraphics`` places it at true
             size. ``height``: the most it may take (default: 9 in, a page's text height).
-        overrides: category, label or leaf-ness per module path or class name, e.g.
-            ``{"ConvLSTMCell": {"category": "recurrent", "label": "ConvLSTM cell"}}``.
+        overrides: what a part of the model is, by module path, class name or function:
+            ``"category"``, ``"label"``, or ``"leaf"``: True for a module that is one box, False
+            for one to look into. E.g.
+            ``{"ConvLSTMCell": {"category": "recurrent", "label": "ConvLSTM cell"}}`` or
+            ``{"fft.rfft2": {"label": "to frequencies"}}``. ``tg.register_operation`` says it for
+            every figure, and ``tg.register_category`` adds a category of your own.
         links: with several models (``model`` a dict of name → module, ``example_input`` a
             dict of name → input), which tensor feeds which model input, as ``(source,
             target)`` or ``(source, target, label)``, e.g. ``("generator",
@@ -136,7 +147,8 @@ def draw(
     """
     # every argument is checked before the model runs, so a typo costs no forward pass
     _check_names(layout_options)
-    _check_extras(model, example_input, links, annotations)
+    _check_model(model, example_input, overrides, activations)
+    _check_extras(links, annotations)
     theme = load_style(style, variant, palette)
     if fit is not None and width is not None:
         raise ValueError("fit= and width= both size the figure: give one of them")
@@ -149,10 +161,14 @@ def draw(
         layout_options["direction"] = direction
     options = LayoutOptions.for_style(theme, **layout_options)
     auto = isinstance(level, str) and level.lower() == AUTO
-    level = AUTO if auto else Level.parse(level)
+    if level is None:
+        models = list(model.values()) if isinstance(model, Mapping) else [model]
+        level = None if all(isinstance(m, Graph) for m in models) else Level.LAYERS
+    else:
+        level = AUTO if auto else Level.parse(level)
     chosen = get_view(view)
 
-    traced, stores = _capture(model, example_input, overrides, activations)
+    traced, stores, report = _capture(model, example_input, overrides, activations)
     graph = _annotate(traced, links, annotations)
     if page is not None:
         drawn = fit_to_page(
@@ -163,6 +179,8 @@ def draw(
     else:
         shown, scene = chosen.draw(graph, theme, level=level, options=options)
         drawn = Drawn(shown, scene, theme, level)
+    warn(report.in_figure(drawn.graph))
+    _check_colours(drawn)
     found = resolve(stores, drawn.graph) if activations else None
     if activations and not found:
         warnings.warn(
@@ -173,7 +191,7 @@ def draw(
         drawn.scene,
         drawn.theme,
         drawn.graph,
-        level=drawn.level.name.lower(),
+        level=AS_BUILT if drawn.level is None else drawn.level.name.lower(),
         fitted=drawn.fitted,
         activations=found,
     )
@@ -181,26 +199,28 @@ def draw(
 
 def _capture(
     model, example_input: Any, overrides: Mapping | None, activations: bool = False
-) -> tuple[Graph, dict[str, ActivationStore]]:
-    """The traced graph (several models composed into one), and, with ``activations``, what
-    each model produced, by model name (``""`` for one model)."""
-    from tensorgami.importers.torch import TorchImporter  # torch is imported only to draw
+) -> tuple[Graph, dict[str, ActivationStore], TraceReport]:
+    """The traced graph (several models composed into one); with ``activations``, what each model
+    produced, by model name (``""`` for one model); and what there is to say about it."""
+    several = isinstance(model, Mapping)
+    graphs: dict[str, Graph] = {}
+    stores: dict[str, ActivationStore] = {}
+    reports: list[TraceReport] = []
+    for name, module in model.items() if several else [("", model)]:
+        if isinstance(module, Graph):
+            graphs[name] = GraphValidator().ensure_valid(module)
+            continue
+        from tensorgami.importers.torch import TorchImporter  # torch is imported only for a model
 
-    def run(module, example: Any, own: Mapping | None) -> tuple[Graph, ActivationStore | None]:
-        importer = TorchImporter(overrides=own)
-        if activations:
-            return importer.import_with_activations(module, example)
-        return importer.import_model(module, example), None
-
-    if not isinstance(model, Mapping):
-        graph, store = run(model, example_input, overrides)
-        return graph, {"": store} if store is not None else {}
-    runs = {
-        name: run(module, example_input[name], _own(name, model, overrides))
-        for name, module in model.items()
-    }
-    stores = {name: store for name, (_, store) in runs.items() if store is not None}
-    return compose({name: graph for name, (graph, _) in runs.items()}), stores
+        own = _own(name, model, overrides) if several else overrides
+        example = example_input[name] if several else example_input
+        graphs[name], store, report = TorchImporter(overrides=own).run(
+            module, example, activations=activations
+        )
+        reports.append(report)
+        if store is not None:
+            stores[name] = store
+    return compose(graphs) if several else graphs[""], stores, TraceReport.of(reports)
 
 
 def _own(name: str, models: Mapping, overrides: Mapping | None) -> dict | None:
@@ -210,7 +230,7 @@ def _own(name: str, models: Mapping, overrides: Mapping | None) -> dict | None:
         return None
     own = {}
     for key, value in overrides.items():
-        head, _, rest = key.partition(".")
+        head, _, rest = key.partition(".") if isinstance(key, str) else ("", "", "")
         if head == name and rest:
             own[rest] = value
         elif head not in models:
@@ -232,18 +252,49 @@ def _annotate(graph: Graph, links: Sequence[tuple[str, ...]], annotations) -> Gr
     return graph
 
 
-def _check_extras(model, example_input, links, annotations) -> None:
-    if isinstance(model, Mapping):
-        if not model or not all(isinstance(k, str) and "." not in k for k in model):
-            raise ValueError("several models: a dict of name → model, names without dots")
-        missing = (
-            sorted(set(model) - set(example_input)) if isinstance(example_input, Mapping) else []
-        )
-        if not isinstance(example_input, Mapping) or missing:
+def _check_model(model, example_input, overrides, activations: bool) -> None:
+    several = isinstance(model, Mapping)
+    if several and (not model or not all(isinstance(k, str) and "." not in k for k in model)):
+        raise ValueError("several models: a dict of name → model, names without dots")
+    to_run = [k for k, m in model.items() if not isinstance(m, Graph)] if several else []
+    if several and to_run:
+        given = example_input if isinstance(example_input, Mapping) else {}
+        if missing := sorted(set(to_run) - set(given)):
+            listed = ", ".join(missing) if given else "all"
             raise ValueError(
                 "several models need a dict of example inputs with the same names "
-                f"({', '.join(model)}); missing: {', '.join(missing) or 'all'}"
+                f"({', '.join(to_run)}); missing: {listed}"
             )
+    elif isinstance(model, Graph) or several:
+        given = {
+            "example_input": example_input is not None,
+            "overrides": bool(overrides),
+            "activations": activations,
+        }
+        if unused := [name for name, value in given.items() if value]:
+            raise TypeError(
+                f"a graph is drawn as it is and does not run: no {' or '.join(unused)}. To change "
+                "it, build it again from its parts: dataclasses.replace(graph, nodes=...)"
+            )
+    elif example_input is None:
+        raise TypeError(
+            "draw() needs an example input: what the model is called with, e.g. "
+            "tg.draw(model, torch.randn(1, 3, 224, 224)), or () if it takes nothing"
+        )
+
+
+def _check_colours(drawn: Drawn) -> None:
+    """Warn of an added category whose colour looks like another one in this figure."""
+    for own, other in lookalikes(drawn.theme, drawn.scene.categories()):
+        names = [drawn.theme.node_style(c).name for c in (own, other)]
+        warnings.warn(
+            f"{names[0]!r} looks much like {names[1]!r} in this style: give it another colour, "
+            f"tg.register_category({str(own)!r}, color='#...')",
+            stacklevel=3,
+        )
+
+
+def _check_extras(links, annotations) -> None:
     for entry in links:
         if not (isinstance(entry, tuple) and len(entry) in (2, 3)):
             raise TypeError(

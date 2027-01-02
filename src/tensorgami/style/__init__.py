@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
+from tensorgami.style.categories import lookalikes, register_category, with_categories
 from tensorgami.style.color import BLACK, WHITE, Color
 from tensorgami.style.glyphs import (
     ArrowHead,
@@ -32,9 +33,10 @@ def load_theme(source: str | Path = DEFAULT_STYLE, *, validate: bool = True) -> 
     """Load a built-in style by name (``"default"`` unless given) or a ``.toml`` file by path.
 
     With ``validate=True`` (default) the style must pass the legibility and accessibility rules
-    in :mod:`tensorgami.style.validation`, otherwise :class:`ThemeError` is raised.
+    in :mod:`tensorgami.style.validation`, otherwise :class:`ThemeError` is raised. Categories
+    that were added (:func:`register_category`) have a look in it, too.
     """
-    theme = read_theme(source)
+    theme = with_categories(read_theme(source))
     return ThemeValidator().ensure_valid(theme) if validate else theme
 
 
@@ -47,8 +49,9 @@ def load_style(
     ``load_style("path/to/my-style.toml")`` (ADR-0008); ``palette`` recolours its operations
     (``"colorblind"``, ``"tab10"``, ``"vivid"``, ``"mono"``), then ``variant`` recolours it for
     where the figure goes (``"dark"``, ``"greyscale"``; several apply in order). A loaded theme
-    is passed through. The result is validated like every style."""
-    theme = style if isinstance(style, Theme) else load_theme(style)
+    is passed through (with a look for the categories that were added since). The result is
+    validated like every style."""
+    theme = with_categories(style) if isinstance(style, Theme) else load_theme(style)
     if not variant and not palette:
         return theme
     if palette:
@@ -89,6 +92,9 @@ __all__ = [
     "available_variants",
     "load_style",
     "load_theme",
+    "lookalikes",
     "parse_theme",
     "read_theme",
+    "register_category",
+    "with_categories",
 ]

@@ -52,12 +52,13 @@ The third style was chosen after a short survey of what the other two leave out 
 | Linear / dense | horizontal `≡` | | Embedding | zigzag `/\/\` |
 | Recurrent cell | vertical `\|\|\|` | | Loss / objective | short dashes (brickwork) |
 | Attention | cross-hatch `×××` | | Sampling / noise | dashed pill (no texture) |
+| Fourier transform | waves `~~~` | | Categories of your own | rings, plus signs, solid |
 
 Inputs, outputs, tensors, merges and reshapes stay plain; dropout keeps its dashed outline.
 Every texture is drawn as plain lines, dots and rectangles clipped to its strip, so the SVG
 and the matplotlib output (PNG, PDF) are identical and deterministic. The lines are anchored
-to the page, so the textures of neighbouring boxes line up. The style checks gained a rule:
-no two categories may share a texture.
+to the page, so the textures of neighbouring boxes line up; rings and plus signs stand in the
+middle of their strip. The style checks gained a rule: no two categories may share a texture.
 
 | Element | `etching` |
 |---|---|

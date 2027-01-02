@@ -40,6 +40,16 @@ class RepeatKind(StrEnum):
     PARALLEL = "parallel"  # side by side, their results joined (experts, attention heads)
 
 
+class NumberType(StrEnum):
+    """What the numbers in a tensor are; how many bits each has does not matter here. Each type can
+    write all that the ones before it can."""
+
+    BOOL = "bool"  # a mask
+    INT = "int"  # token ids, an index, a count
+    FLOAT = "float"
+    COMPLEX = "complex"
+
+
 def _frozen(mapping: Mapping[str, object] | None) -> Mapping[str, object]:
     return MappingProxyType(dict(mapping or {}))
 
@@ -63,10 +73,13 @@ class Node:
     output_shapes: tuple[Shape, ...] = ()
     module: str = ""
     count: int = 1  # > 1: stands for N identical invocations (folded time steps)
+    output_types: tuple[NumberType, ...] = ()  # one per output, if not all are FLOAT
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "category", OpCategory(self.category))  # also from its name
         object.__setattr__(self, "params", _frozen(self.params))
         object.__setattr__(self, "output_shapes", tuple(tuple(s) for s in self.output_shapes))
+        object.__setattr__(self, "output_types", tuple(NumberType(t) for t in self.output_types))
 
     def __hash__(self) -> int:  # params is a read-only mapping, so hash the identity fields
         return hash((self.id, self.op, self.group, self.module))
@@ -74,6 +87,9 @@ class Node:
     @property
     def display_label(self) -> str:
         return self.label or self.op
+
+    def type_of(self, port: int) -> NumberType:
+        return self.output_types[port] if port < len(self.output_types) else NumberType.FLOAT
 
     @property
     def is_input(self) -> bool:
@@ -101,6 +117,7 @@ class Edge:
     through: tuple[ParamValue, ...] = ()
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "kind", EdgeKind(self.kind))
         if self.shape is not None:
             object.__setattr__(self, "shape", tuple(self.shape))
 
@@ -121,6 +138,14 @@ class Group:
     repeat: RepeatKind | None = None  # with a count: how the N work together
     #: what each of the N held, nodes and groups by id, place by place: first the one that stays
     folded: tuple[tuple[str, ...], ...] = ()
+    #: the user wants to look inside: a frame, where others like it are one box
+    open: bool = False
+
+    def __post_init__(self) -> None:
+        if self.category is not None:
+            object.__setattr__(self, "category", OpCategory(self.category))
+        if self.repeat is not None:
+            object.__setattr__(self, "repeat", RepeatKind(self.repeat))
 
     @property
     def is_root(self) -> bool:
@@ -151,11 +176,23 @@ U_LEVEL, U_SIDE = "u_level", "u_side"
 # (F,) as a flat vector (a thin bar).
 VOLUME = "volume"
 
+# Several operations drawn as one box, e.g. of arithmetic: its params[RUN] are their ids, in order.
+RUN = "run"
+
+# An operation that the user gave a name or a category: it keeps its box where others like it are
+# hidden, or joined into a formula.
+KEPT = "kept"
+
+# An operation whose result nothing needs, though that of its twin in another copy of a structure
+# is needed: what holds for only some of the copies is not said of a fold.
+IDLE = "idle"
+
 # The cell view: a group of type LSTM_CELL is drawn as the classic LSTM figure; its nodes
 # carry their part in params[CELL_ROLE] ("f", "i", "g", "o", "mul_f", "add_c", "c_prev", …).
-# params[CAPTION] replaces a node's computed detail line (e.g. "forget" under a σ gate).
+# params[CAPTION] replaces a node's computed detail line (e.g. "forget" under a σ gate), and
+# params[DETAIL] is what it begins with, before what is folded into the box.
 LSTM_CELL = "lstm-cell"
-CELL_ROLE, CAPTION = "cell_role", "caption"
+CELL_ROLE, CAPTION, DETAIL = "cell_role", "caption", "detail"
 
 # A loss term's params[TRAINS]: the groups (models, modules) its gradient updates; the layout
 # draws a dashed training arrow from the loss to each of their frames.
@@ -176,6 +213,7 @@ class Repeat:
     groups: tuple[str, ...]
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "kind", RepeatKind(self.kind))
         object.__setattr__(self, "groups", tuple(self.groups))
 
     @property

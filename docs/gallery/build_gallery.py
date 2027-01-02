@@ -1,7 +1,7 @@
 """The acceptance gallery (roadmap step 12): the reference models, AlexNet, ResNet, two networks
-with loops in their code and the composed figures (a cGAN, a VAE with its losses, pix2pix whole),
-drawn with ``tg.draw`` in every view that suits them, once per built-in style; and a few of them
-running, as GIFs (step 14).
+with loops in their code, one with a category of its own and the composed figures (a cGAN, a VAE
+with its losses, pix2pix whole), drawn with ``tg.draw`` in every view that suits them, once per
+built-in style; and a few of them running, as GIFs (step 14).
 
 ``tests/test_gallery.py`` redraws every figure and checks it against the committed SVG (and
 against the layout invariants), so a change to the drawing shows up as a failing test. After
@@ -15,7 +15,6 @@ an intended change, rebuild and review the figures::
 from __future__ import annotations
 
 import sys
-import warnings
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -25,6 +24,7 @@ sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "examples")]  # reference models
 
 import torch  # noqa: E402
 from alexnet import AlexNet  # noqa: E402
+from graph_network import draw as graph_network  # noqa: E402
 from images import sample_image  # noqa: E402
 from models import REFERENCE  # noqa: E402
 from models.pix2pix import ConditionalDiscriminator  # noqa: E402
@@ -32,7 +32,6 @@ from models.zoo import ZOO  # noqa: E402
 from resnet import resnet18  # noqa: E402
 
 import tensorgami as tg  # noqa: E402
-from tensorgami.importers import UnclassifiedOpWarning  # noqa: E402
 from tensorgami.style import available_styles  # noqa: E402
 
 MODELS = {
@@ -148,7 +147,9 @@ def pix2pix_system(**options: object) -> tg.Figure:
     )
 
 
-COMPOSED = {  # file name: (figure, tg.draw options besides the style)
+COMPOSED = {  # file name: (figure, options besides the style)
+    "graph-network": (graph_network, {}),  # "message passing": an added category
+    "graph-network-layers": (graph_network, {"open_layers": False}),
     "cgan": (cgan, {"level": 0}),  # the overview: each model one box
     "cgan-layers": (cgan, {"direction": "TB"}),
     "vae-losses": (vae_losses, {}),
@@ -219,7 +220,6 @@ def build_animations() -> list[Path]:
 
 
 if __name__ == "__main__":
-    warnings.simplefilter("ignore", UnclassifiedOpWarning)  # the Fourier operator's FFTs
     styles = [a for a in sys.argv[1:] if not a.startswith("--")]
     animations = "--animations" in sys.argv or not sys.argv[1:]
     if styles or not animations:
