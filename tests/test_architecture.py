@@ -10,8 +10,6 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-import pytest
-
 SRC = Path(__file__).parents[1] / "src" / "tensorgami"
 
 _PIPELINE = {
@@ -72,26 +70,27 @@ def test_every_component_is_registered():
     assert not unknown, f"add {unknown} to ALLOWED in tests/test_architecture.py (ADR-0001)"
 
 
-@pytest.mark.parametrize("path", MODULES, ids=lambda p: str(p.relative_to(SRC)))
-def test_imports_respect_the_layering(path: Path):
-    component = _component(path)
+def _violations(path: Path, component: str) -> list[str]:
+    found = []
     for name in _imports(path):
         parts = name.split(".")
         if parts[0] == "tensorgami" and len(parts) > 1:
-            target = parts[1]
-            assert target == component or target in ALLOWED[component], (
-                f"{path.relative_to(SRC)} imports tensorgami.{target}; "
-                f"'{component}' may only import {sorted(ALLOWED[component])}"
-            )
-        elif parts[0] in RESTRICTED:
-            assert component in RESTRICTED[parts[0]], (
-                f"{path.relative_to(SRC)} imports {parts[0]}, which is only allowed in "
-                f"{sorted(RESTRICTED[parts[0]])} (ADR-0006)"
-            )
+            if parts[1] != component and parts[1] not in ALLOWED[component]:
+                allowed = sorted(ALLOWED[component])
+                found.append(f"{path} imports {name}; '{component}' may only import {allowed}")
+        elif parts[0] in RESTRICTED and component not in RESTRICTED[parts[0]]:
+            allowed = sorted(RESTRICTED[parts[0]])
+            found.append(f"{path} imports {name}, only allowed in {allowed} (ADR-0006)")
+    return found
+
+
+def test_imports_respect_the_layering():
+    found = [line for path in MODULES for line in _violations(path, _component(path))]
+    assert not found, "\n".join(found)
 
 
 def test_the_checker_detects_violations(tmp_path):
     """Guard against a silently broken checker."""
     bad = tmp_path / "bad.py"
     bad.write_text("import torch\nfrom tensorgami.render import svg\n", encoding="utf-8")
-    assert _imports(bad) == ["torch", "tensorgami.render"]
+    assert len(_violations(bad, "ir")) == 2 and not _violations(bad, "api")

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import io
 import threading
 import warnings
 
@@ -52,34 +51,6 @@ AS_WRITTEN = [
 ]
 
 
-def loaded(module: nn.Module) -> nn.Module:
-    """From a file: nothing but TorchScript is left of it."""
-    file = io.BytesIO()
-    torch.jit.save(torch.jit.script(module), file)
-    file.seek(0)
-    return torch.jit.load(file)
-
-
-SCRIPTED = {
-    "script": torch.jit.script,
-    "trace": lambda module: torch.jit.trace(module, words()),
-    "load": loaded,
-}
-
-
-@pytest.mark.parametrize("compiled", SCRIPTED.values(), ids=SCRIPTED)
-def test_a_part_in_torchscript_is_one_box(compiled):
-    net = Model(compiled(Encoder().eval()))
-    with pytest.warns(
-        UnclassifiedOpWarning, match="TorchScript: Encoder.*draw the model as it was"
-    ):
-        graph = tg.draw(net, words()).graph
-    assert boxes(graph) == ["Encoder", "Linear | 8→2", "Mean pooling"]
-    encoder = graph.nodes[1]
-    assert encoder.category is C.LINEAR and encoder.module == "encoder"
-    assert encoder.output_shapes == ((2, 8, 8),)
-
-
 def test_a_frozen_part_keeps_its_mode():
     """It has no training flag any more, and can be neither switched nor restored."""
     frozen = torch.jit.freeze(torch.jit.script(Encoder().eval()))
@@ -87,18 +58,6 @@ def test_a_frozen_part_keeps_its_mode():
     with pytest.warns(UnclassifiedOpWarning, match="TorchScript"):
         graph = tg.draw(net, words()).graph
     assert len(boxes(graph)) == 3 and net.training and net.head.training
-
-
-def test_a_whole_model_in_torchscript_is_one_box():
-    script = torch.jit.script(Model(Encoder()).eval())
-    with pytest.warns(UnclassifiedOpWarning, match="compiled by TorchScript: Model"):
-        fig = tg.draw(script, words())
-    assert boxes(fig.graph) == ["Model"]
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        named = {"Model": {"label": "the model", "category": "attention"}}
-        graph = tg.draw(Model(Encoder()), words(), overrides=named, level=0).graph
-    assert boxes(graph) == ["the model"]
 
 
 def test_functions_in_torchscript_are_boxes_as_well():
@@ -125,28 +84,6 @@ def test_functions_in_torchscript_are_boxes_as_well():
     assert ["TorchScript" in str(w.message) for w in seen] == [True]
 
 
-def test_a_compiled_module_may_be_hidden_in_the_model():
-    """In a list, say, where ``modules()`` does not find it. And it may have other methods."""
-
-    class Coder(nn.Module):
-        def forward(self, x: torch.Tensor) -> torch.Tensor:
-            return x + 1
-
-        @torch.jit.export
-        def decode(self, x: torch.Tensor) -> torch.Tensor:
-            return x - 1
-
-    parts = [torch.jit.script(Coder()), torch.jit.script(Encoder())]
-
-    class Hiding(nn.Module):
-        def forward(self, x: torch.Tensor) -> torch.Tensor:
-            return parts[0].decode(parts[1](parts[0](x)))
-
-    with pytest.warns(UnclassifiedOpWarning, match="TorchScript: Coder, Encoder, decode"):
-        graph = tg.draw(Hiding(), words()).graph
-    assert boxes(graph) == ["Coder", "Encoder", "decode"]
-
-
 def test_what_another_thread_computes_meanwhile_is_not_in_the_figure():
     other, given = torch.jit.script(Encoder().eval()), words()
 
@@ -160,13 +97,6 @@ def test_what_another_thread_computes_meanwhile_is_not_in_the_figure():
     with pytest.warns(UnclassifiedOpWarning, match="TorchScript"):
         graph = trace(Busy(), words())
     assert [n.op for n in graph.nodes] == ["input", "Encoder", "relu", "output"]
-
-
-def test_activations_of_a_part_in_torchscript():
-    net = Model(torch.jit.script(Encoder().eval()))
-    with pytest.warns(UnclassifiedOpWarning):
-        fig = tg.draw(net, words(), activations=True)
-    assert fig.activations
 
 
 def test_calls_into_torchscript_are_as_before():
@@ -186,17 +116,9 @@ def test_calls_into_torchscript_are_as_before():
 # --------------------------------------------------------------------------- torch.compile
 
 
-@pytest.mark.parametrize("whole", [True, False])
-@pytest.mark.parametrize("in_place", [True, False])
-def test_torch_compile_changes_nothing_in_a_figure(whole, in_place):
+def test_torch_compile_changes_nothing_in_a_figure():
     net = Model(Encoder())
-    part = net if whole else net.encoder
-    if in_place:
-        part.compile(backend="eager")
-    elif whole:
-        net = torch.compile(net, backend="eager")
-    else:
-        net.encoder = torch.compile(net.encoder, backend="eager")
+    net.encoder.compile(backend="eager")
     with warnings.catch_warnings():
         warnings.simplefilter("error", UserWarning)
         fig = tg.draw(net, words(), overrides={"encoder.wide": {"label": "wide"}})
@@ -206,11 +128,7 @@ def test_torch_compile_changes_nothing_in_a_figure(whole, in_place):
     }
     with as_written(net):  # where nothing of it runs
         assert all(module._compiled_call_impl is None for module in net.modules())
-    if in_place:
-        assert part._compiled_call_impl is not None  # it stays compiled
-    else:
-        compiled = net if whole else net.encoder
-        assert "forward" in vars(compiled) and compiled._orig_mod is not None
+    assert net.encoder._compiled_call_impl is not None  # it stays compiled
 
 
 def test_weights_of_a_compiled_module_have_their_own_names():

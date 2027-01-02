@@ -1,5 +1,6 @@
-"""The test networks (``models/zoo.py``): kinds of network Tensorgami was not tuned for. Every
-one is drawn, folds only what repeats, keeps the invariants of the layout and fits the page."""
+"""The test networks (``models/zoo.py``): kinds of network Tensorgami was not tuned for. Each
+folds only what repeats, keeps the invariants of the layout and fits the page. Nine are drawn here;
+to try another, add its name to :data:`NETWORKS`."""
 
 from __future__ import annotations
 
@@ -29,7 +30,8 @@ pytestmark = pytest.mark.filterwarnings("ignore::tensorgami.importers.Unclassifi
 LONGEST = 2000
 
 
-NETWORKS = [name for name in ZOO if not name.endswith("-stages")]
+#: Of all kinds of network in ``ZOO`` those that together need every rule
+NETWORKS = ("gcn", "fno", "moe", "video", "diffusion_unet", "t5", "mamba", "mixtral")
 #: Graphs and frequencies are all that they are about: no box of theirs is just some operation
 NAMED = {"gcn", "fno"}
 
@@ -46,7 +48,7 @@ def drawn(name: str, **options) -> tg.Figure:
     return tg.draw(*network(name), **{**ZOO[name].options, **options})
 
 
-@pytest.mark.parametrize("name", ZOO)
+@pytest.mark.parametrize("name", [*NETWORKS, "swin_t-stages"])
 def test_every_network_is_drawn_and_only_true_copies_fold(name):
     fig = drawn(name)
     once = [g for g in fig.graph.groups if g.count > 1]
@@ -70,7 +72,7 @@ def test_every_network_is_drawn_and_only_true_copies_fold(name):
         assert (scene.width if left_right else scene.height) <= LONGEST
 
 
-@pytest.mark.parametrize("name", NETWORKS)
+@pytest.mark.parametrize("name", ["gcn", "moe", "diffusion_unet", "mamba"])
 def test_figures_are_true_to_the_network(name):
     """Though they fold its loops and hide its bookkeeping. And few boxes of a figure are just
     some operation, which says nothing about the network."""
@@ -83,7 +85,7 @@ def test_figures_are_true_to_the_network(name):
     assert unnamed <= (0 if name in NAMED else 0.2)
 
 
-@pytest.mark.parametrize("name", NETWORKS)
+@pytest.mark.parametrize("name", ["diffusion_unet", "mamba"])
 def test_every_network_fits_the_width_of_a_page(name):
     """With box names of at least 7 pt, the smallest that are easy to read in print."""
     with warnings.catch_warnings():

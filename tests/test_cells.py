@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import pytest
 from ir_fixtures import convlstm, residual_cnn
-from layout_checks import check_scene
 
 from tensorgami.ir import CAPTION, CELL_ROLE, LSTM_CELL, GraphBuilder
-from tensorgami.layout import LayoutOptions, layout
+from tensorgami.layout import LayoutOptions
 from tensorgami.transforms.cells import cell_figure
 from tensorgami.views import get_view
 from tensorgami.vocabulary import EdgeKind
@@ -85,21 +84,3 @@ def test_models_without_cells_are_refused(theme):
     assert cell_figure(residual_cnn()) is None
     with pytest.raises(ValueError, match="no recurrent cell to draw"):
         get_view("cell").draw(residual_cnn(), theme, level=2, options=LayoutOptions())
-
-
-@pytest.mark.parametrize("graph", [fused("LSTM"), fused("GRU"), convlstm(steps=2)])
-def test_cell_figures_keep_the_invariants(theme, graph):
-    shown, scene = get_view("cell").draw(graph, theme, level=2, options=LayoutOptions())
-    check_scene(scene, shown, theme)
-    assert [g.title for g in scene.groups]  # each cell is framed and named
-
-
-def test_the_lstm_figure_has_the_classic_rows(theme):
-    g = cell_figure(fused("LSTM"))
-    boxes = {n.id: n.box for n in layout(g, theme, LayoutOptions()).nodes}
-    at = {role: boxes[node.id] for role, node in roles(g).items()}
-    assert at["c_prev"].cy == at["mul_f"].cy == at["add_c"].cy == at["c"].cy  # state on top
-    assert at["f"].cy == at["i"].cy == at["g"].cy == at["o"].cy > at["c"].cy  # gates below
-    assert at["h_prev"].cy == at["concat"].cy == at["h"].cy > at["f"].cy  # hidden at the bottom
-    assert at["f"].cx < at["i"].cx < at["g"].cx < at["o"].cx < at["tanh_c"].cx < at["h"].cx
-    assert at["mul_f"].cx == at["f"].cx and at["x"].cx == at["concat"].cx

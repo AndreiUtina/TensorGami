@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib.util
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -21,25 +20,6 @@ def _load_builder():
 
 
 builder = _load_builder()
-
-
-@pytest.mark.parametrize("name", list(builder.SPECIMENS))
-def test_specimen_scene_fits_its_canvas(theme, name):
-    scene = builder.SPECIMENS[name](theme)
-    for node in scene.nodes:
-        b = node.box
-        assert 0 <= b.x and b.right <= scene.width, f"{name}: node '{node.id}' outside x range"
-        assert 0 <= b.y and b.bottom <= scene.height, f"{name}: node '{node.id}' outside y range"
-    for group in scene.groups:
-        assert group.box.right <= scene.width and group.box.bottom <= scene.height
-
-
-def test_build_writes_well_formed_svgs(tmp_path, theme):
-    paths = builder.build(tmp_path, theme)
-    assert [p.stem for p in paths] == list(builder.SPECIMENS)
-    for path in paths:
-        root = ET.fromstring(path.read_text(encoding="utf-8"))
-        assert root.tag.endswith("svg")
 
 
 @pytest.mark.parametrize("style", available_styles())

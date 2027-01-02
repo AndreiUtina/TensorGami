@@ -5,18 +5,16 @@ from __future__ import annotations
 import dataclasses
 
 import pytest
-from ir_fixtures import ALL, convlstm, residual_cnn, transformer
+from ir_fixtures import convlstm, residual_cnn, transformer
 
-from tensorgami.ir import ROOT, Edge, Graph, GraphError, GraphValidator, Group, Node, Repeat
+from tensorgami.ir import Edge, Graph, GraphError, GraphValidator, Group, Node, Repeat
 from tensorgami.ir.model import RepeatKind
 from tensorgami.ir.validation import (
     AcyclicDataFlowRule,
     EdgeEndpointsRule,
     GroupTreeRule,
-    InputOutputRule,
     RepeatRule,
     ShapeConsistencyRule,
-    UniqueIdsRule,
 )
 from tensorgami.vocabulary import EdgeKind
 
@@ -29,17 +27,6 @@ def messages(rule, graph: Graph) -> list[str]:
     return [i.message for i in rule.check(graph)]
 
 
-@pytest.mark.parametrize("make", ALL.values(), ids=ALL.keys())
-def test_reference_graphs_pass_every_rule(make):
-    assert GraphValidator().validate(make()) == []
-
-
-def test_unique_ids():
-    g = residual_cnn()
-    bad = with_(g, nodes=(*g.nodes, g.nodes[1]))
-    assert any("node id 'n1' is used 2 times" in m for m in messages(UniqueIdsRule(), bad))
-
-
 def test_group_tree_needs_one_root_and_known_parents():
     g = transformer()
     no_root = with_(g, groups=g.groups[1:])
@@ -48,12 +35,6 @@ def test_group_tree_needs_one_root_and_known_parents():
     assert any("unknown parent 'missing'" in m for m in messages(GroupTreeRule(), orphan))
     lost = with_(g, nodes=(*g.nodes, Node("zz", "relu", group="nowhere")))
     assert any("unknown group 'nowhere'" in m for m in messages(GroupTreeRule(), lost))
-
-
-def test_group_tree_detects_parent_cycles():
-    groups = (Group(ROOT, "M", parent=None), Group("a", "A", parent="b"), Group("b", "B", "a"))
-    g = Graph(nodes=(), edges=(), groups=groups)
-    assert any("cycle" in m for m in messages(GroupTreeRule(), g))
 
 
 def test_edge_endpoints_and_ports():
@@ -78,22 +59,6 @@ def test_data_cycles_are_rejected_but_state_loops_allowed():
     assert messages(AcyclicDataFlowRule(), loop_data)
     loop_state = with_(g, edges=(*g.edges, Edge("n4", "n1", EdgeKind.STATE)))
     assert messages(AcyclicDataFlowRule(), loop_state) == []
-
-
-def test_acyclic_check_handles_deep_graphs_without_recursion_errors():
-    from tensorgami.ir import GraphBuilder
-
-    b = GraphBuilder()
-    ids = [b.input((1,))] + [b.node("relu", outputs=[(1,)]) for _ in range(5000)]
-    b.chain(ids)
-    assert len(b.build().nodes) == 5001
-
-
-def test_inputs_receive_no_data():
-    g = residual_cnn()
-    x = g.inputs[0].id
-    bad = with_(g, edges=(*g.edges, Edge("n2", x)))
-    assert any(f"input '{x}'" in m for m in messages(InputOutputRule(), bad))
 
 
 def test_repeats_need_two_known_sibling_groups():

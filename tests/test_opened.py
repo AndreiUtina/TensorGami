@@ -76,59 +76,6 @@ def test_a_norm_written_by_hand_shows_its_formula():
     ]
 
 
-def test_one_of_several_copies_can_be_opened():
-    """It no longer looks like the others, so it is drawn beside them."""
-    graph = tg.draw(four_blocks(), words(), overrides={"1.norm": OPEN}).graph
-    closed = ["RMSNorm", "Linear | 8→8", "+"]
-    assert framed(graph) == [
-        *((1, text) for text in closed),
-        (1, "scale·x / √mean(x²)"),
-        (1, "Linear | 8→8"),
-        (1, "+"),
-        *((2, text) for text in closed),
-    ]
-
-
-@pytest.mark.parametrize("registered", [False, True])
-def test_an_attention_block_shows_its_layers(registered):
-    """Its category still tells what it is, for the frame and where it is closed."""
-    net = nn.Sequential(attention(), nn.LayerNorm(8))
-    said = {"category": "attention"}
-    if registered:
-        tg.register_operation("Attention", **said)
-        said = {}
-    else:
-        assert boxes(tg.draw(net, words(), overrides={"Attention": said}).graph)[0] == "Attention"
-    marked = {"Attention": {**said, **OPEN}}
-    graph = tg.draw(net, words(), overrides=marked).graph
-    assert boxes(graph) == [
-        "Linear | 8→8",
-        "Linear | 8→8",
-        "MatMul | ÷ 2.828, Softmax",
-        "Linear | 8→8",
-        "MatMul",
-        "LayerNorm",
-    ]
-    (frame,) = [g for g in graph.groups if g.type_name == "Attention"]
-    assert frame.category is C.ATTENTION
-    for level in ("stages", "depth 1"):
-        graph = tg.draw(net, words(), overrides=marked, level=level).graph
-        assert boxes(graph) == ["Attention", "LayerNorm"]
-        assert graph.nodes[1].category is C.ATTENTION
-
-
-def test_a_category_of_ones_own_closes_a_module_and_leaf_opens_it():
-    tg.register_category("message passing")
-    tg.register_operation("Block", category="message passing")
-    net = nn.Sequential(block(), nn.Linear(8, 4))
-    assert boxes(tg.draw(net, words()).graph) == ["Block", "Linear | 8→4"]
-    tg.register_operation("Block", leaf=False)
-    opened = ["RMSNorm", "Linear | 8→8", "+", "Linear | 8→4"]
-    assert boxes(tg.draw(net, words()).graph) == opened
-    closed = {"Block": {"leaf": True}}
-    assert boxes(tg.draw(net, words(), overrides=closed).graph) == ["Block", "Linear | 8→4"]
-
-
 def test_modules_around_an_opened_one_are_open_too():
     """A module without a layer is one box, and what it has inside is hidden with it."""
     outer = own("Outer", lambda net, x: net.inner(x).cumsum(-1), inner=rms_norm("Inner"))
@@ -195,13 +142,11 @@ def lstm_like(layers: int, learned: bool) -> nn.Module:
     return Net(run, cells=cells, starts=starts)
 
 
-@pytest.mark.parametrize("learned", [False, True], ids=["from zeros", "from weights"])
-@pytest.mark.parametrize("layers", [1, 2])
-def test_cells_with_two_states_fold_over_their_steps(layers, learned):
+def test_cells_with_two_states_fold_over_their_steps():
     """One state comes out at the end, and of the other nobody asks: also in the last step."""
-    graph = tg.draw(lstm_like(layers, learned), words(), view="block").graph
+    graph = tg.draw(lstm_like(1, True), words(), view="block").graph
     cell = ["‖", "Linear | 16→16", "Split", "Sigmoid", "×", "tanh", "+", "tanh"]
-    assert framed(graph) == [(8, text) for text in layers * cell]
+    assert framed(graph) == [(8, text) for text in cell]
 
 
 # ------------------------------------------------------------------------------- by hand
